@@ -319,6 +319,14 @@ select { cursor: pointer; }
 .btn.icon { padding: 0; width: 42px; height: 42px; display: grid; place-items: center; font-size: 17px; border-radius: 9px; flex: 0 0 auto; }
 .btn.send { width: 42px; height: 42px; padding: 0; border-radius: 9px; font-size: 16px; display: grid; place-items: center; flex: 0 0 auto; }
 
+/* ---------- Especialidade de cada modelo (Configurações → Modelos ativos, modo local) ---------- */
+.model-notes { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.model-notes li { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; align-items: baseline;
+  padding: 8px 11px; border: 1px solid var(--border-soft); border-radius: 8px; font-size: 12.5px; line-height: 1.5; color: var(--text-dim); }
+.model-notes li b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.model-notes li.current { border-color: var(--card-active-border); background: var(--btn-bg-hover); color: var(--text); }
+@media (max-width: 640px) { .model-notes li { grid-template-columns: 1fr; gap: 2px; } }
+
 /* ---------- Menu de clique direito (caixa de mensagem) ---------- */
 .ctx-menu { position: fixed; z-index: 1000; min-width: 168px; padding: 5px; display: flex; flex-direction: column; gap: 1px;
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); }

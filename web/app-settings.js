@@ -310,11 +310,46 @@ function fillModelPicker() {
     select.classList.toggle("unset", !select.value);
     // «Provedor local»: só se usam os modelos da rig; um campo sem modelos dela nem aparece, para não induzir em erro.
     // Auxiliares (imagem/vídeo/áudio) escondem-se também a quem não é admin da rig.
+    // Em modo local há UM seletor: o campo «Código» esconde-se (o backend também o ignora), porque passar o
+    // trabalho a um segundo modelo obrigava a rig a trocar de modelo a meio do pedido.
     const auxOnly = slot === "image" || slot === "video" || slot === "audio";
-    const hide = (local && select.options.length <= 1) || (auxOnly && !admin);
+    const hide = (local && (slot === "code" || select.options.length <= 1)) || (auxOnly && !admin);
     select.closest(".model-slot")?.classList.toggle("hidden", hide);
     const chosen = select.selectedOptions[0];
     select.title = select.value ? `${chosen.parentElement.label} · ${chosen.textContent}` : select.getAttribute("aria-label") + ": por escolher";
+  }
+  // Modo local: o campo chama-se só «Modelo» e, por baixo, diz-se para que serve cada um (pedido do user, 30/11/2026).
+  const label = $("#chat-slot-label");
+  if (label) label.textContent = local ? "🧠 Modelo" : "💬 Conversa";
+  $("#models-hint")?.classList.toggle("hidden", local);
+  $("#models-hint-local")?.classList.toggle("hidden", !local);
+  const notes = $("#model-notes");
+  if (notes) {
+    notes.replaceChildren();
+    const chosen = state.selections.chat || {};
+    // A especialidade deduz-se do que a rig diz do modelo (lê imagens?) e do nome dele.
+    const specialty = (model) => {
+      const id = String(model.id || "").toLowerCase();
+      const text = model.accepts_images || /(^|[-_.])vl([-_.]|$)|vision/.test(id)
+        ? "🖼️ Lê imagens: fotografias, capturas de ecrã e documentos. É pequeno — para conversa longa ou código escolhe outro."
+        : /cod(er|e)/.test(id)
+          ? "💻 Programação: escreve, corrige e explica código, e trabalha bem com as ferramentas do agente. Também conversa, mas é mais seco fora do código."
+          : "💬 Conversa geral: perguntas, escrita, tradução e raciocínio. Também programa.";
+      return text + (/heretic|uncensored|abliterat/.test(id) ? " Versão sem filtros de recusa." : "");
+    };
+    if (local) for (const provider of state.providers) {
+      if (!provider.rig) continue;
+      for (const model of slotModels(provider, "chat", chosen)) {
+        const item = document.createElement("li"), name = document.createElement("b"), body = document.createElement("span");
+        const context = Number(model.defaults?.context_window) || 0;
+        name.textContent = model.name || model.id;
+        body.textContent = specialty(model) + (context ? " Contexto: " + formatTokens(context) + "." : "");
+        item.append(name, body);
+        item.classList.toggle("current", provider.id === chosen.provider_id && model.id === chosen.model_id);
+        notes.append(item);
+      }
+    }
+    notes.classList.toggle("hidden", !notes.children.length);
   }
   const audio = state.selections.audio || {};
   const owner = state.providers.find(provider => provider.id === audio.provider_id);

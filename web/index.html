@@ -396,15 +396,17 @@
 
         <section class="settings-section" id="models-section">
           <div class="panel-head"><h2>Modelos ativos</h2></div>
-          <p class="hint">Escolhe o modelo que <b>conversa</b> e o que <b>programa</b>. Os modelos auxiliares (imagem, vídeo, áudio) não aparecem a quem usa a rig com uma chave de amigo. Os modelos disponíveis vêm dos provedores configurados mais abaixo.</p>
+          <p class="hint" id="models-hint">Escolhe o modelo que <b>conversa</b> e o que <b>programa</b>. Os modelos auxiliares (imagem, vídeo, áudio) não aparecem a quem usa a rig com uma chave de amigo. Os modelos disponíveis vêm dos provedores configurados mais abaixo.</p>
+          <p class="hint hidden" id="models-hint-local">Escolhe <b>o modelo</b> conforme o trabalho. A rig tem um modelo carregado de cada vez: ao mudares, a primeira pergunta espera que o novo carregue (alguns minutos nos maiores).</p>
           <div class="model-slots" aria-label="Modelos em uso">
-            <div class="model-slot"><span>💬 Conversa</span><select id="sel-chat" aria-label="Modelo de conversa" title="Modelo que conversa e interpreta os pedidos; chama os outros quando lho pedes"></select></div>
+            <div class="model-slot"><span id="chat-slot-label">💬 Conversa</span><select id="sel-chat" aria-label="Modelo de conversa" title="Modelo que conversa e interpreta os pedidos; chama os outros quando lho pedes"></select></div>
             <div class="model-slot"><span>💻 Código</span><select id="sel-code" aria-label="Modelo de código" title="Modelo que programa quando o da conversa lhe passa o trabalho; sem escolha, programa o da conversa"></select></div>
             <div class="model-slot"><span>🖼️ Imagem</span><select id="sel-image" aria-label="Modelo de imagem" title="Modelo que gera imagens"></select></div>
             <div class="model-slot"><span>🎬 Vídeo</span><select id="sel-video" aria-label="Modelo de vídeo" title="Modelo que gera vídeos"></select></div>
             <div class="model-slot"><span>🔊 Áudio</span><select id="sel-audio" aria-label="Modelo de áudio" title="Modelo que gera voz e som"></select>
               <select id="sel-voice" class="mp-voice hidden" title="Voz do modelo de áudio" aria-label="Voz"></select></div>
           </div>
+          <ul id="model-notes" class="model-notes hidden" aria-label="Especialidade de cada modelo"></ul>
         </section>
 
         <section class="settings-section" id="source-section">

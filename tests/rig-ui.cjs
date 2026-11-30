@@ -92,8 +92,15 @@ const assert=require('node:assert/strict');
 
     // em modo local só se veem os modelos da rig: os campos sem modelos dela nem aparecem (pedido do user, 24/11/2026)
     await page.evaluate(()=>{document.querySelector('#settings-modal').classList.add('hidden');});
-    assert.deepEqual(await page.evaluate(()=>['chat','code','image','video','audio'].map(slot=>document.querySelector('#sel-'+slot).closest('.model-slot').classList.contains('hidden'))),[false,false,true,true,true]);
+    assert.deepEqual(await page.evaluate(()=>['chat','code','image','video','audio'].map(slot=>document.querySelector('#sel-'+slot).closest('.model-slot').classList.contains('hidden'))),[false,true,true,true,true]);
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#sel-code optgroup, #sel-image optgroup')].map(g=>g.label)),['Meister Chat'],'nenhum modelo online à vista');
+    // um só seletor, «Modelo», com a especialidade de cada modelo da rig por baixo (pedido do user, 30/11/2026)
+    assert.equal(await page.textContent('#chat-slot-label'),'🧠 Modelo');
+    assert.deepEqual(await page.evaluate(()=>[document.querySelector('#models-hint').classList.contains('hidden'),document.querySelector('#models-hint-local').classList.contains('hidden')]),[true,false]);
+    const notes=await page.evaluate(()=>[...document.querySelectorAll('#model-notes li')].map(li=>[li.querySelector('b').textContent,li.querySelector('span').textContent,li.classList.contains('current')]));
+    assert.equal(notes.length,1);assert.equal(notes[0][0],'qwen3.8-27b');assert.match(notes[0][1],/Conversa geral.*Contexto: 32,8k\./);assert.equal(notes[0][2],true,'o modelo em uso fica destacado');
+    assert.deepEqual(await page.evaluate(()=>{applyState({...state,providers:state.providers.map(p=>p.rig?{...p,models:[...p.models,{id:'qwen3-coder-heretic',name:'qwen3-coder-heretic',type:'chat'},{id:'qwen2.5-vl-7b',name:'qwen2.5-vl-7b',type:'chat',accepts_images:true}]}:p),ok:true});return Object.fromEntries([...document.querySelectorAll('#model-notes li')].map(li=>{const t=li.querySelector('span').textContent;return [li.querySelector('b').textContent,(t.includes('Programação')?'código':t.includes('Lê imagens')?'visão':'conversa')+(t.includes('sem filtros')?'+livre':'')];}));}),{'qwen3.8-27b':'conversa','qwen3-coder-heretic':'código+livre','qwen2.5-vl-7b':'visão'});
+    await page.evaluate(async()=>{applyState(await window.pywebview.api.get_state());});
     await page.click('#btn-settings');
 
     // esforço e voz guardam-se ao mudar, sem reescrever a chave
@@ -110,6 +117,8 @@ const assert=require('node:assert/strict');
     await page.waitForFunction(()=>document.querySelector('#rig-section').inert);
     assert.deepEqual(await sides(),{online:true,local:false,rigOff:true,onlineOff:false});
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#sel-chat optgroup')].map(g=>g.label)),['OpenRouter']);
+    assert.equal(await page.textContent('#chat-slot-label'),'💬 Conversa','em modo online voltam os dois campos');
+    assert.equal(await page.evaluate(()=>document.querySelector('#model-notes').classList.contains('hidden')),true);
     assert.equal(await page.inputValue('#sel-chat'),'router::deepseek');
     assert.equal(await page.inputValue('#rig-address'),'http://192.168.0.10:8081');
 

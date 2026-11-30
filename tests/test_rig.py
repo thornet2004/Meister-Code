@@ -300,8 +300,12 @@ class RigBridgeTests(unittest.TestCase):
         self.assertEqual(api_helpers._resolve_model(cfg, 'code')[1]['id'], 'coder')
         cfg['providers'].append(dict(id='a-minha-rig', rig=True, enabled=True, kind='openai-compatible', models=[dict(id='qwen', type='chat', categories=['code'])]))
         self.assertEqual((api_helpers._resolve_model(cfg, 'image'), api_helpers._resolve_model(cfg, 'code')), ((None, None), (None, None)))
+        # em modo local há um só modelo: mesmo com «Código» preenchido com um modelo da rig, não há passagem de trabalho
+        # (a rig carrega um modelo de cada vez; trocar a meio de um pedido custava minutos) — decisão do user, 30/11/2026
         cfg['code'] = dict(provider_id='a-minha-rig', model_id='qwen')
-        self.assertEqual(api_helpers._resolve_model(cfg, 'code')[1]['id'], 'qwen')
+        self.assertEqual(api_helpers._resolve_model(cfg, 'code'), (None, None))
+        cfg['chat'] = dict(provider_id='a-minha-rig', model_id='qwen')
+        self.assertEqual(api_helpers._resolve_model(cfg, 'chat')[1]['id'], 'qwen', 'o modelo escolhido é o que faz tudo')
         with self.assertRaises(Exception) as raised:
             self.app._run_configured(cfg, 'image', 'um gato', meta_dir, meta_dir)
         self.assertIn('Provedor local', str(raised.exception))

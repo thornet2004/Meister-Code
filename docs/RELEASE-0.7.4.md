@@ -15,7 +15,7 @@ Descarrega `Meister-IA-IDE-0.7.4-Setup.exe` e corre-o (Windows 10 ou 11, 64 bits
 **SHA-256 do instalador**
 
 ```
-ab2596a0b2dd4a735e7ce3623f01261d830de85ed283ac48593d09fe12ad21ad
+b947e19aadf828d8c7a5b704c86a118dc83838c10d815d9cc9a2b7d541f14c6c
 ```
 
 Para conferir, no PowerShell: `Get-FileHash .\Meister-IA-IDE-0.7.4-Setup.exe`
@@ -24,9 +24,7 @@ As ferramentas não vêm no instalador: instalam-se dentro da app, em **Ferramen
 
 ## O que traz
 
-- Interface limpa: abre só com a caixa de mensagem; projetos, conversas e ferramentas ficam numa gaveta lateral. Os modelos (Conversa, Código, Imagem, Vídeo, Áudio com voz) escolhem-se nas Configurações; a app não escolhe modelos por ti.
-- Browser integrado num painel que se redimensiona com o rato; clique direito na caixa de mensagem para cortar, copiar e colar; interruptor para ligar o acesso pelo telemóvel sem abrir painéis.
-- Com uma rig partilhada, a barra de estado diz se a rig está livre ou em uso (quem a administra vê por quem).
+- Cinco seletores de modelos sempre à vista (Conversa, Código, Imagem, Vídeo, Áudio com voz); a app não escolhe modelos por ti.
 - O modelo da conversa passa o trabalho de programar ao modelo de código quando lho pedes.
 - Agente de programação com pontos de restauro, validação do projeto e servidores de linguagem.
 - «Cérebro» do projeto: o agente mantém um `progresso.md` na pasta do projeto e retoma a partir dele.

@@ -204,6 +204,10 @@ def _find_project(cfg: dict, project_id: str):
 
 
 def _resolve_model(cfg: dict, slot: str):
+    # Em modo local há UM modelo (decisão do user, 30/11/2026): a rig carrega um de cada vez e passar o trabalho a um
+    # segundo modelo obrigava-a a trocar a meio do pedido (minutos). O modelo escolhido faz tudo; o campo «Código» não conta.
+    if slot == "code" and _local_mode(cfg):
+        return None, None
     sel = cfg.get(slot) or {}
     provider = _find_provider(cfg, sel.get("provider_id"))
     if provider is None:
