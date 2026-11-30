@@ -25,7 +25,8 @@ const assert=require('node:assert/strict');
           window.rigCalls.push(data);
           if(data.enabled&&!data.address)return {ok:false,error:'Escreve o endereço da rig.'};
           const on=data.enabled&&!window.rigDown;
-          rig={enabled:on,address:data.address,has_key:rig.has_key||!!data.api_key,effort:data.effort,whisper:on&&data.whisper,model:on?'qwen3.8-27b':'',context:on?32768:0};
+          // a chave deste ensaio é a do dono: o backend verdadeiro devolve admin=true (uma chave de amigo esconderia os auxiliares)
+          rig={enabled:on,address:data.address,has_key:rig.has_key||!!data.api_key,admin:rig.has_key||!!data.api_key,effort:data.effort,whisper:on&&data.whisper,model:on?'qwen3.8-27b':'',context:on?32768:0};
           selections={...selections,chat:on?{provider_id:'a-minha-rig',model_id:'qwen3.8-27b'}:online.chat};
           return Object.assign(state(),data.enabled&&window.rigDown?{rig_error:'A rig não respondeu em '+data.address+'.'}:{});
         },

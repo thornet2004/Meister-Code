@@ -194,11 +194,19 @@ class ContextApi:
             return _err(_fmt_exc(exc))
 
     def compact_context(self, instruction: str = "") -> dict:
+        """Comando /compact: resume o histórico da conversa ATIVA. A meio de um turno usa-se `_compact_conversation`
+        com o `meta_dir` do turno, para não depender da resolução do contexto (que poderia apontar para outra conversa)."""
         try:
             cfg = config.load_config()
             if self._ensure_context(cfg):
                 config.save_config(cfg)
             meta_dir, _output = config.resolve_context(cfg)
+        except Exception as exc:  # noqa: BLE001
+            return _err(_fmt_exc(exc))
+        return self._compact_conversation(meta_dir, cfg, instruction)
+
+    def _compact_conversation(self, meta_dir, cfg, instruction: str = "") -> dict:
+        try:
             conv = _load_conversation(meta_dir)
             if len(conv) <= COMPACT_KEEP_MSGS:
                 return _err(

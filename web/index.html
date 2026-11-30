@@ -9,64 +9,23 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <img class="logo" src="assets/meistercode.png" alt="MeisterCode" />
-      <div>
-        <h1>MeisterCode</h1>
-        <span class="subtitle">chat · imagem · vídeo · áudio</span>
-      </div>
-    </div>
-    <div class="top-actions">
-      <div class="workspace-tools" role="group" aria-label="Ferramentas do projeto">
-        <button id="btn-terminal" class="btn ghost tool-button" title="PowerShell integrado" aria-label="Abrir PowerShell" aria-expanded="false">&gt;_</button>
-        <button id="btn-browser" class="btn ghost tool-button" title="Abrir browser" aria-label="Abrir browser"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></button>
-      </div>
-      <span id="active-pill" class="active-pill" title="">
-        <span class="muted">Projeto:</span>
-        <span id="active-name">Sem projeto</span>
-        <button id="btn-open-dir" class="btn ghost tiny" title="Abrir a pasta">Abrir</button>
-      </span>
-      <button id="btn-tools" class="btn ghost" title="Ver ferramentas instaladas e dependências">🧰 Ferramentas</button>
-      <button id="btn-code-changes" class="btn ghost" title="Rever alterações, desfazer e consultar diagnósticos">⌘ Alterações</button>
-      <button id="btn-settings" class="btn ghost">⚙️ Configurações</button>
-      <button id="btn-theme-toggle" class="btn ghost" aria-label="Alternar tema">☀️ Claro</button>
-      <button id="btn-gallery" class="btn ghost">🖼️ Galeria</button>
-      <button id="btn-new-chat" class="btn ghost">✦ Nova conversa</button>
-      <button id="btn-rig-admin" class="btn ghost hidden" title="Administração da rig: criar e gerir amigos (rede local / VPN)">🔑 Administração da rig</button>
-    </div>
+    <button id="btn-shell-menu" class="ic" title="Menu — projetos, conversas e ferramentas" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <button id="btn-shell-apps" class="ic" title="Ferramentas e painéis" aria-label="Ferramentas">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button id="btn-shell-search" class="ic" title="Pesquisar / comandos (Ctrl+K)" aria-label="Pesquisar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+    </button>
+    <div class="brand"><span class="brand-name">MeisterCode</span></div>
+    <button id="btn-new-chat" class="ic" title="Nova conversa" aria-label="Nova conversa">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
   </header>
+  <div id="rig-loading" class="hidden" role="status"><span id="rig-loading-text"></span><div class="rig-loading-bar"><span id="rig-loading-fill"></span></div></div>
 
   <main class="layout">
-    <aside class="panel side">
-      <div class="side-search"><input id="sidebar-search" placeholder="Filtrar projetos e conversas…" aria-label="Filtrar projetos e conversas" /></div>
-      <section class="side-block">
-        <div class="panel-head">
-          <h2>Projetos</h2>
-          <button id="btn-add-project" class="btn primary small">+ Novo</button>
-        </div>
-        <div id="projects-list" class="projects-list">
-          <p class="empty">Ainda não há projetos.</p>
-        </div>
-        <p class="hint">
-          Cada projeto fica numa subpasta de Projectos, com a conversa, anexos e ficheiros.
-        </p>
-      </section>
-
-      <section class="side-block">
-        <div class="panel-head">
-          <h2>Conversas</h2>
-          <button id="btn-add-conversation" class="btn primary small">+ Nova</button>
-        </div>
-        <div id="conversations-list" class="conversations-list">
-          <p class="empty">Sem conversas.</p>
-        </div>
-        <p class="hint">
-          Cada conversa fica numa subpasta de Conversas, com as mensagens, anexos e ficheiros.
-        </p>
-      </section>
-      <div id="side-resizer" class="side-resizer" title="Arrastar para redimensionar"></div>
-    </aside>
-
     <section class="panel chat-panel">
       <div id="drop-hint" class="drop-hint hidden">📎 Larga os ficheiros para os anexar à conversa</div>
       <div id="chat" class="chat"></div>
@@ -85,19 +44,12 @@
           <button id="btn-stop" class="btn ghost send hidden" title="Parar a resposta">■</button>
         </div>
         <div id="slash-menu" class="slash-menu hidden" role="listbox" aria-label="Comandos"></div>
-        <div class="model-slots" aria-label="Modelos em uso">
-          <div class="model-slot"><span>💬 Conversa</span><select id="sel-chat" aria-label="Modelo de conversa" title="Modelo que conversa e interpreta os pedidos; chama os outros quando lho pedes"></select></div>
-          <div class="model-slot"><span>💻 Código</span><select id="sel-code" aria-label="Modelo de código" title="Modelo que programa quando o da conversa lhe passa o trabalho; sem escolha, programa o da conversa"></select></div>
-          <div class="model-slot"><span>🖼️ Imagem</span><select id="sel-image" aria-label="Modelo de imagem" title="Modelo que gera imagens"></select></div>
-          <div class="model-slot"><span>🎬 Vídeo</span><select id="sel-video" aria-label="Modelo de vídeo" title="Modelo que gera vídeos"></select></div>
-          <div class="model-slot"><span>🔊 Áudio</span><select id="sel-audio" aria-label="Modelo de áudio" title="Modelo que gera voz e som"></select>
-            <select id="sel-voice" class="mp-voice hidden" title="Voz do modelo de áudio" aria-label="Voz"></select></div>
-        </div>
         <div class="model-picker">
           <button id="agent-badge" class="agent-badge hidden" title="Agente ligado — abrir Configurações">🤖 Agente</button>
           <select id="sel-agent-profile" aria-label="Modo do agente" title="Implementar permite editar; Planear e Rever são de leitura"><option value="build">Implementar</option><option value="plan">Planear</option><option value="review">Rever</option></select>
           <button id="btn-agent-workspace" class="btn ghost small" title="Tarefas, regras e skills do projeto">Tarefas / Skills</button>
         </div>
+        <div class="composer-hints" aria-hidden="true"><span><kbd>/</kbd> comandos</span><span><kbd>Ctrl</kbd>+<kbd>K</kbd> pesquisa</span><span>⚙️ modelo nas Configurações</span></div>
         <p id="agent-model-override" class="hint hidden"></p>
         <div id="context-widget" class="context-widget" title="Janela de contexto estimada">
           <span class="context-icon" aria-hidden="true">🧠</span>
@@ -147,10 +99,60 @@
       </form>
       <div id="browser-status" class="browser-status hidden" role="status"></div>
       <div id="browser-viewport" class="browser-viewport">
+        <div id="browser-resizer" class="browser-resizer" title="Arrasta para mudar a largura do browser" aria-hidden="true"></div>
         <div id="browser-welcome" class="browser-welcome"><span>◎</span><strong>Navegar no Studio</strong><p>Introduz uma URL para abrir um site aqui.</p><p>Podes também abrir a tua aplicação local.</p><button id="browser-local" class="btn ghost small">Abrir localhost:3000</button></div>
       </div>
     </aside>
   </main>
+
+  <footer class="statusbar">
+    <span id="active-pill" class="active-pill" title="">
+      <span class="proj-badge" aria-hidden="true">M</span>
+      <span id="active-name">Sem projeto</span>
+      <button id="btn-open-dir" class="btn ghost tiny" title="Abrir a pasta">Abrir</button>
+    </span>
+    <span id="rig-use" class="rig-use hidden" role="status"></span>
+    <button id="gpu-statusbar" class="gpu-statusbar hidden" title="Temperaturas das GPUs da rig (núcleo / memória) — clica para abrir os controlos">🌡️ GPUs</button>
+  </footer>
+
+  <div id="shell-scrim" class="shell-scrim hidden"></div>
+  <aside id="shell-drawer" class="shell-drawer" aria-label="Menu">
+    <div class="drawer-head">
+      <img class="logo" src="assets/meistercode.png" alt="" />
+      <b class="brand-name">MeisterCode</b>
+      <button id="btn-shell-close" class="ic" aria-label="Fechar menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg></button>
+    </div>
+    <div class="drawer-body">
+      <div class="side-search"><input id="sidebar-search" placeholder="Filtrar projetos e conversas…" aria-label="Filtrar projetos e conversas" /></div>
+      <section class="side-block">
+        <div class="panel-head"><h2>Projetos</h2><button id="btn-add-project" class="btn primary small">+ Novo</button></div>
+        <div id="projects-list" class="projects-list"><p class="empty">Ainda não há projetos.</p></div>
+      </section>
+      <section class="side-block">
+        <div class="panel-head"><h2>Conversas</h2><button id="btn-add-conversation" class="btn primary small">+ Nova</button></div>
+        <div id="conversations-list" class="conversations-list"><p class="empty">Sem conversas.</p></div>
+      </section>
+      <section class="side-block remote-quick" aria-label="Controlo remoto">
+        <label class="remote-quick-row" title="Liga ou desliga o acesso pelo telemóvel (rede de casa ou VPN). Quem entrar manda no agente: liga só quando precisares.">
+          <span class="remote-quick-name">📱 Controlo remoto</span>
+          <span class="switch"><input id="remote-toggle" type="checkbox" role="switch" aria-label="Controlo remoto" /><span class="switch-track"><span class="switch-dot"></span></span></span>
+        </label>
+        <button id="remote-quick-info" type="button" class="remote-quick-info hidden" title="Abrir os detalhes do acesso remoto"></button>
+      </section>
+      <div id="side-resizer" class="side-resizer" hidden></div>
+    </div>
+    <div class="drawer-foot">
+      <button id="btn-tools" class="btn ghost drawer-item" title="Ver ferramentas instaladas e dependências">🧰 Ferramentas</button>
+      <button id="btn-code-changes" class="btn ghost drawer-item" title="Rever alterações, desfazer e consultar diagnósticos">⌘ Alterações</button>
+      <button id="btn-gallery" class="btn ghost drawer-item">🖼️ Galeria</button>
+      <button id="btn-terminal" class="btn ghost drawer-item" title="PowerShell integrado" aria-label="Abrir PowerShell" aria-expanded="false">&gt;_ Terminal</button>
+      <button id="btn-browser" class="btn ghost drawer-item" title="Abrir browser">◎ Browser</button>
+      <button id="btn-gpu-monitor" class="btn ghost drawer-item hidden gpu-chip" title="Temperatura e controlo das GPUs da rig (admin)">🌡️ GPUs</button>
+      <button id="btn-rig-admin" class="btn ghost drawer-item hidden" title="Administração da rig: criar e gerir amigos (rede local / VPN)">🔑 Rig</button>
+      <button id="btn-theme-toggle" class="btn ghost drawer-item" aria-label="Alternar tema">☀️ Claro</button>
+      <button id="btn-settings" class="btn ghost drawer-item">⚙️ Configurações</button>
+    </div>
+  </aside>
 
   <div id="remote-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Acesso remoto">
     <div class="modal">
@@ -181,6 +183,38 @@
         <div id="tool-updates-list" class="tools-inventory"></div>
       </div>
       <div class="modal-foot"><button id="tool-updates-select" class="btn ghost">Selecionar as que faltam</button><button id="tool-updates-cancel" class="btn ghost hidden">Cancelar instalação</button><button id="tool-updates-start" class="btn primary" disabled>Instalar selecionadas</button></div>
+    </div>
+  </div>
+
+  <div id="gpu-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="GPUs da rig">
+    <div class="modal wide">
+      <div class="modal-head"><h3>🌡️ GPUs da rig</h3><button id="gpu-close" class="btn ghost small" aria-label="Fechar GPUs">✕</button></div>
+      <div class="modal-body">
+        <p id="gpu-error" class="hint" role="status"></p>
+        <div id="gpu-rows" class="gpu-rows"></div>
+        <div class="gpu-controls">
+          <div class="gpu-ctl">
+            <span class="gpu-ctl-label">Ventoinhas</span>
+            <label class="gpu-opt"><input type="radio" name="gpu-fan-mode" id="gpu-fan-auto" /> Automático</label>
+            <label class="gpu-opt"><input type="radio" name="gpu-fan-mode" id="gpu-fan-fixed" checked /> Fixo</label>
+            <input type="range" id="gpu-fan-value" min="0" max="100" value="80" aria-label="Velocidade das ventoinhas" />
+            <span id="gpu-fan-num" class="gpu-num">80%</span>
+            <button id="gpu-fan-apply" class="btn primary small">Aplicar</button>
+          </div>
+          <div class="gpu-ctl">
+            <span class="gpu-ctl-label">Limite de potência</span>
+            <input type="range" id="gpu-power-value" min="100" max="341" value="150" aria-label="Limite de potência por placa" />
+            <span id="gpu-power-num" class="gpu-num">150 W</span>
+            <button id="gpu-power-apply" class="btn primary small">Aplicar</button>
+          </div>
+          <div class="gpu-ctl">
+            <span class="gpu-ctl-label">Reiniciar a rig</span>
+            <button id="gpu-reboot" class="btn ghost small">↻ Reiniciar</button>
+            <span id="gpu-reboot-status" class="hint" role="status"></span>
+          </div>
+        </div>
+        <p class="hint">Os valores que escolheres ficam guardados na rig e voltam no próximo arranque. Visível só para administradores.</p>
+      </div>
     </div>
   </div>
 
@@ -360,6 +394,19 @@
           </p>
         </section>
 
+        <section class="settings-section" id="models-section">
+          <div class="panel-head"><h2>Modelos ativos</h2></div>
+          <p class="hint">Escolhe o modelo que <b>conversa</b> e o que <b>programa</b>. Os modelos auxiliares (imagem, vídeo, áudio) não aparecem a quem usa a rig com uma chave de amigo. Os modelos disponíveis vêm dos provedores configurados mais abaixo.</p>
+          <div class="model-slots" aria-label="Modelos em uso">
+            <div class="model-slot"><span>💬 Conversa</span><select id="sel-chat" aria-label="Modelo de conversa" title="Modelo que conversa e interpreta os pedidos; chama os outros quando lho pedes"></select></div>
+            <div class="model-slot"><span>💻 Código</span><select id="sel-code" aria-label="Modelo de código" title="Modelo que programa quando o da conversa lhe passa o trabalho; sem escolha, programa o da conversa"></select></div>
+            <div class="model-slot"><span>🖼️ Imagem</span><select id="sel-image" aria-label="Modelo de imagem" title="Modelo que gera imagens"></select></div>
+            <div class="model-slot"><span>🎬 Vídeo</span><select id="sel-video" aria-label="Modelo de vídeo" title="Modelo que gera vídeos"></select></div>
+            <div class="model-slot"><span>🔊 Áudio</span><select id="sel-audio" aria-label="Modelo de áudio" title="Modelo que gera voz e som"></select>
+              <select id="sel-voice" class="mp-voice hidden" title="Voz do modelo de áudio" aria-label="Voz"></select></div>
+          </div>
+        </section>
+
         <section class="settings-section" id="source-section">
           <div class="panel-head"><h2>Onde correm os modelos</h2></div>
           <div class="source-switch" role="radiogroup" aria-label="Onde correm os modelos">
@@ -495,6 +542,7 @@
   <script src="app-conversation.js"></script>
   <script src="app-attachments.js"></script>
   <script src="app.js"></script>
+  <script src="app-shell.js"></script>
   <script src="tools-inventory.js"></script>
   <script src="tool-updates.js"></script>
   <script src="code-changes.js"></script>
@@ -510,5 +558,7 @@
   <script src="voice-chat.js"></script>
   <script src="remote-control.js"></script>
   <script src="knowledge-panel.js"></script>
+  <script src="gpu-monitor.js"></script>
+  <script src="rig-loading.js"></script>
 </body>
 </html>

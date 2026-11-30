@@ -1,4 +1,4 @@
-// Seletor de voz na barra de modelos: só aparece com um modelo de áudio que tenha vozes, e guarda a escolha.
+// Seletor de voz (Configurações → «Modelos ativos»): só aparece com um modelo de áudio que tenha vozes, e guarda a escolha.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {pathToFileURL}=require('node:url');
 const path=require('node:path');
@@ -34,6 +34,8 @@ const assert=require('node:assert/strict');
     });
     await page.goto(pathToFileURL(path.resolve('web/index.html')).href);
     await page.waitForFunction(()=>document.querySelector('#sel-audio').value==='router::eleven');
+    await page.click('#btn-settings');   // os seletores vivem nas Configurações desde o redesenho de 29/11
+    await page.waitForSelector('#models-section',{state:'visible'});
     await page.waitForFunction(()=>!document.querySelector('#sel-voice').classList.contains('hidden'));
     assert.deepEqual(await page.locator('#sel-voice option').allTextContents(),['🗣 Voz: george (a primeira do modelo)','🗣 Voz: george','🗣 Voz: sarah','🗣 Voz: adam']);
     assert.equal(await page.inputValue('#sel-voice'),'','sem escolha fica na primeira do modelo');

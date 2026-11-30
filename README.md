@@ -12,7 +12,7 @@ A interface e a documentação estão em português de Portugal.
 
 ## O que faz
 
-- **Um modelo para cada coisa, escolhido por ti.** Cinco seletores sempre à vista: 💬 Conversa, 💻 Código, 🖼️ Imagem, 🎬 Vídeo e 🔊 Áudio (com a voz). A app nunca escolhe nem troca um modelo por iniciativa própria.
+- **Um modelo para cada coisa, escolhido por ti.** Cinco seletores nas Configurações («Modelos ativos»): 💬 Conversa, 💻 Código, 🖼️ Imagem, 🎬 Vídeo e 🔊 Áudio (com a voz). A app nunca escolhe nem troca um modelo por iniciativa própria.
 - **Pedidos em linguagem normal.** O modelo da conversa interpreta o que escreves e chama o modelo certo: «faz uma imagem de…», «lê isto em voz alta», «usa o teu modelo de código e faz uma app para…». Também há comandos diretos: `/imagem`, `/video`, `/audio`.
 - **Agente de programação.** Lê e edita ficheiros, corre comandos, usa servidores de linguagem (diagnósticos, definições, referências), valida o projeto com os testes que ele declara e guarda pontos de restauro para poderes desfazer alterações.
 - **Projetos com memória.** Cada projeto é uma pasta do teu disco. O agente lê as regras em `AGENTS.md` e mantém sozinho um `progresso.md` com o estado do trabalho, para retomar numa conversa nova sem recomeçar.
@@ -37,7 +37,7 @@ O instalador não está assinado, por isso o Windows pode mostrar o aviso do Sma
 ## Primeiros passos
 
 1. **Configurações → Provedores:** acrescenta um provedor e a tua chave de API. O mais simples é o [OpenRouter](https://openrouter.ai), que dá acesso a modelos de conversa, imagem, vídeo e áudio com uma só chave. A lista de modelos é sincronizada do catálogo do provedor.
-2. **Escolhe os modelos** nos seletores por baixo da caixa de mensagem. O da Conversa é o único obrigatório; os outros escolhem-se quando precisares deles.
+2. **Escolhe os modelos** em ⚙️ Configurações → «Modelos ativos». O da Conversa é o único obrigatório; os outros escolhem-se quando precisares deles.
 3. **Escreve.** Para trabalhar em código, cria um projeto apontado à pasta e liga o agente nas Configurações.
 
 Provedores suportados: OpenRouter, OpenAI, Anthropic, Google, Together, Fireworks, DeepInfra, Replicate, fal, Kie, CometAPI, APIMart, e qualquer servidor compatível com a API da OpenAI (incluindo LM Studio e Ollama).

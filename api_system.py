@@ -21,7 +21,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import config
 import folder_tools
@@ -126,6 +126,160 @@ class SystemApi:
             return _ok(url=url)
         except Exception as exc:
             return _err(_fmt_exc(exc))
+
+    def _gpu_control(self, method: str, path: str, payload: dict | None = None) -> dict:
+        """Fala com o serviço de GPUs da rig (porta 8090) com a chave de admin. Devolve a resposta (dict) ou um erro.
+        A chave nunca vai para o frontend; a barra de GPUs é só para administradores e para a rede local."""
+        try:
+            import requests
+
+            import rig
+            provider = rig.find(config.load_config()) or {}
+            if not provider.get('admin'):
+                return _err('Esta chave não é de administrador.')
+            lan = (provider.get('rig_lan') or '').strip() or (provider.get('base_url') or '').strip()
+            if lan and not re.match(r'^https?://', lan, re.I):
+                lan = 'http://' + lan
+            host = urlsplit(lan).hostname if lan else ''
+            if not host:
+                return _err('Não sei o endereço local da rig.')
+            base = 'http://%s:8090' % host
+            headers = {'Authorization': 'Bearer ' + key} if (key := (provider.get('api_key') or '').strip()) else {}
+            if method == 'GET':
+                resp = requests.get(base + path, headers=headers, timeout=(4, 10))
+            else:
+                resp = requests.post(base + path, headers=headers, json=payload or {}, timeout=(4, 30))
+            if resp.status_code == 401:
+                return _err('A rig recusou a chave.')
+            if resp.status_code == 404:
+                return _err('O serviço de GPUs não está ligado na rig.')
+            try:
+                data = resp.json() if resp.content else {}
+            except ValueError:
+                data = {}
+            return data if isinstance(data, dict) else _err('A rig respondeu num formato que não conheço.')
+        except Exception as exc:
+            return _err(_fmt_exc(exc))
+
+    def rig_gpus(self) -> dict:
+        """Telemetria das GPUs da rig (temperatura, memória, fan, potência) e padrões atuais. Só administradores."""
+        data = self._gpu_control('GET', '/gpus')
+        if data.get('error'):
+            return data
+        return _ok(gpus=data.get('gpus') or [], fan=data.get('fan_padrao'), power=data.get('power_padrao'),
+                   power_min=data.get('power_min', 100), power_max=data.get('power_max', 341))
+
+    def rig_set_fan(self, spec) -> dict:
+        """Põe as fans das GPUs: ``spec`` = 0..100 (%) ou "auto". Fica como padrão (guardado). Só administradores."""
+        if isinstance(spec, str) and spec.strip().lower() == 'auto':
+            payload = {'mode': 'auto'}
+        elif not isinstance(spec, bool) and isinstance(spec, (int, float)) and 0 <= int(spec) <= 100:
+            payload = {'percent': int(spec)}
+        else:
+            return _err('Valor de fan inválido: um número de 0 a 100, ou "auto".')
+        data = self._gpu_control('POST', '/fan', payload)
+        if data.get('ok'):
+            return _ok(fan=data.get('fan'))
+        return _err(data.get('error') or data.get('erro') or 'Não consegui mudar as fans.')
+
+    def rig_set_power(self, watts) -> dict:
+        """Define o limite de potência por placa (W). Fica como padrão (guardado). Só administradores."""
+        if isinstance(watts, bool) or not isinstance(watts, (int, float)):
+            return _err('Potência inválida.')
+        data = self._gpu_control('POST', '/power', {'watts': int(watts)})
+        if data.get('ok'):
+            return _ok(watts=data.get('watts'))
+        return _err(data.get('error') or data.get('erro') or 'Não consegui mudar a potência.')
+
+    def rig_reboot(self) -> dict:
+        """Reinicia a rig. Só administradores; a confirmação é feita no frontend antes de chamar."""
+        data = self._gpu_control('POST', '/reboot', {})
+        if data.get('ok'):
+            return _ok()
+        return _err(data.get('error') or data.get('erro') or 'Não consegui reiniciar a rig.')
+
+    def rig_upload(self, name: str, b64: str) -> dict:
+        """Envia um ficheiro para a pasta temporária da rig (serviço das GPUs, porta 8090, chave de dono).
+        Serve para trabalhar o ficheiro na própria rig (ex.: o hashcat nas 8 placas). Só administradores,
+        só rede local/VPN; a chave nunca vai para o frontend. Devolve o caminho do ficheiro na rig."""
+        if not isinstance(name, str) or not name.strip():
+            return _err('Falta o nome do ficheiro.')
+        if not isinstance(b64, str) or not b64:
+            return _err('Ficheiro vazio.')
+        if len(b64) > 150 * 1024 * 1024:  # ~112 MB de ficheiro depois do base64
+            return _err('O ficheiro é demasiado grande para enviar para a rig.')
+        data = self._gpu_control('POST', '/upload', {'name': name, 'b64': b64})
+        if data.get('ok'):
+            return _ok(path=data.get('path'), name=data.get('name'), bytes=data.get('bytes'))
+        return _err(data.get('error') or data.get('erro') or 'A rig não aceitou o ficheiro.')
+
+    def _rig_temp_list(self) -> dict:
+        """Ferramenta do agente ``rig_temp_listar``: ficheiros na pasta de trabalho temporária da rig."""
+        return self._gpu_control('GET', '/temp/list')
+
+    def _rig_temp_clear(self) -> dict:
+        """Ferramenta do agente ``rig_temp_limpar``: pára os trabalhos e apaga tudo na pasta temp da rig.
+        Ação destrutiva — pede confirmação ao utilizador antes."""
+        if self._ask_approval('dangerous', 'Esvaziar a pasta da rig — confirmação obrigatória',
+                              'Vai parar todos os trabalhos em curso na rig e APAGAR todos os ficheiros da pasta '
+                              'de trabalho temporária (~/meisterllm/temp). Isto não se pode desfazer.') not in ('allow', 'session'):
+            return {'ok': False, 'erro': 'Limpeza da pasta da rig não autorizada pelo utilizador (ou sem janela para confirmar).'}
+        return self._gpu_control('POST', '/temp/clear', {})
+
+    def _rig_execute(self, args: dict, agent_ctx: dict) -> dict:
+        """Ferramenta do agente ``rig_executar``: corre/consulta/para uma ferramenta na rig, confinada à pasta temp.
+        A rig só aceita a lista branca e caminhos dentro da temp; cada execução é confirmada pelo utilizador."""
+        if not isinstance(args, dict):
+            return {'ok': False, 'erro': 'Argumentos inválidos.'}
+        acao = args.get('acao') or 'correr'
+        if acao == 'consultar':
+            jid = str(args.get('id') or '').strip()
+            if not jid:
+                return {'ok': False, 'erro': 'Falta o id do trabalho.'}
+            return self._gpu_control('GET', '/job?id=' + quote(jid))
+        if acao == 'parar':
+            jid = str(args.get('id') or '').strip()
+            return self._gpu_control('POST', '/stop', {'id': jid} if jid else {})  # sem id: pára TODOS
+        programa = args.get('programa')
+        argumentos = args.get('argumentos') or []
+        fundo = bool(args.get('fundo'))
+        if not isinstance(programa, str) or not programa.strip():
+            return {'ok': False, 'erro': 'Falta o nome do programa.'}
+        if not isinstance(argumentos, list) or not all(isinstance(a, str) for a in argumentos):
+            return {'ok': False, 'erro': 'Os argumentos têm de ser uma lista de texto.'}
+        linha = programa + ((' ' + ' '.join(argumentos)) if argumentos else '')
+        detalhe = ('Executar na RIG (8 placas), confinado à pasta de trabalho temporária:\n\n  ' + linha
+                   + ('\n\nEm segundo plano (trabalho longo).' if fundo else ''))
+        if self._ask_approval('dangerous', 'Executar na rig — confirmação obrigatória', detalhe) not in ('allow', 'session'):
+            return {'ok': False, 'erro': 'Execução na rig não autorizada pelo utilizador (ou sem janela para confirmar).'}
+        return self._gpu_control('POST', '/run', {'program': programa, 'args': argumentos, 'background': fundo})
+
+    def rig_load_status(self) -> dict:
+        """Estado de carregamento dos modelos da rig (para a barra de progresso). Devolve sempre _ok;
+        `a_carregar` é None quando nada carrega, ou {nome, segundos, estimativa} durante uma carga."""
+        try:
+            import requests
+
+            import rig
+            provider = rig.find(config.load_config()) or {}
+            if not provider.get('enabled'):
+                return _ok(a_carregar=None)
+            base = rig.origin(provider.get('base_url', ''))
+            if not base:
+                return _ok(a_carregar=None)
+            key = (provider.get('api_key') or '').strip()
+            resp = requests.get(base + '/status',
+                               headers={'Authorization': 'Bearer ' + key} if key else {}, timeout=(4, 8))
+            if resp.status_code != 200:
+                return _ok(a_carregar=None)
+            data = resp.json()
+            # «uso»: quantos pedidos a rig está a gerar e quantos são desta chave; quem e em que modelo só vem a chaves admin
+            # (é o porteiro que decide). Um porteiro antigo não o envia: fica None e a interface esconde o indicador.
+            uso = data.get('uso')
+            return _ok(a_carregar=data.get('a_carregar'), carregados=data.get('carregados') or [],
+                       uso=uso if isinstance(uso, dict) else None)
+        except Exception:
+            return _ok(a_carregar=None)
 
     def browser_layout(self, rect: dict) -> dict:
         try:

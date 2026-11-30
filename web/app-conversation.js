@@ -153,14 +153,9 @@ async function refreshContextUsage() {
 
 function renderConversation(messages) {
   el.chat.innerHTML = "";
-  if (!messages.length) {
-    el.chat.innerHTML = `
-      <div class="welcome">
-        <img class="welcome-logo" src="assets/meistercode.png" alt="MeisterCode" />
-        <h2>Olá</h2>
-      </div>`;
-    return;
-  }
+  // Sem mensagens: o #chat fica vazio e o estado "ecrã inicial" (body.chat-empty)
+  // mostra a marca de água "meistercode" e centra o compositor (ver app-shell.js + style.css).
+  if (!messages.length) return;
   const lastAssistant = messages.reduce((last, message, index) => (message.role === "assistant" ? index : last), -1);
   messages.forEach((message, index) => {
     el.chat.appendChild(renderMessage(message, index, { isLastAssistant: index === lastAssistant }));

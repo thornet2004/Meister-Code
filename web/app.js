@@ -199,7 +199,46 @@ function bindEvents() {
     });
   }
 
-  $("#btn-attach").addEventListener("click", () => el.fileInput.click());
+  // Redimensionar o painel do browser (3.ª coluna). A vista nativa (WebView2) fica
+  // escondida durante o arrasto para não roubar o rato; repõe-se no fim com syncBrowserBounds.
+  const browserResizer = $("#browser-resizer");
+  if (browserResizer) {
+    // A largura guarda-se nas preferências do backend (o localStorage não sobrevive ao fecho da
+    // app: o pywebview corre em modo privado) e repõe-se em applyState.
+    browserResizer.addEventListener("pointerdown", (event) => {
+      if (!browserOpen) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = $("#browser-panel").getBoundingClientRect().width;
+      const maxWidth = Math.round(window.innerWidth * 0.72);
+      // A pega vive numa faixa HTML à esquerda do viewport (a vista nativa está recuada 18px),
+      // por isso o clique inicial aterra sempre aqui. Prende o ponteiro e a vista nativa
+      // acompanha AO VIVO (um reposicionamento por fotograma, no máximo).
+      try { browserResizer.setPointerCapture(event.pointerId); } catch (error) { /* sem captura */ }
+      document.body.classList.add("resizing");
+      let frame = 0;
+      const move = (moveEvent) => {
+        // Arrastar para a esquerda alarga o browser, para a direita encolhe.
+        const width = Math.max(300, Math.min(maxWidth, startWidth + startX - moveEvent.clientX));
+        document.documentElement.style.setProperty("--browser-width", width + "px");
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (browserOpen) syncBrowserBounds(); });
+      };
+      const stop = () => {
+        browserResizer.removeEventListener("pointermove", move);
+        browserResizer.removeEventListener("pointerup", stop);
+        document.body.classList.remove("resizing");
+        try { browserResizer.releasePointerCapture(event.pointerId); } catch (error) { /* ignora */ }
+        const finalWidth = Math.round($("#browser-panel").getBoundingClientRect().width);
+        if (state.preferences) state.preferences.browser_width = finalWidth;
+        call("set_preference", "browser_width", finalWidth);   // fica guardada entre arranques
+        if (browserOpen) syncBrowserBounds();   // repõe a vista nativa já na largura nova
+      };
+      browserResizer.addEventListener("pointermove", move);
+      browserResizer.addEventListener("pointerup", stop);
+    });
+  }
+
+  $("#btn-attach").addEventListener("click", chooseAttachTarget);
   el.fileInput.addEventListener("change", onFilesChosen);
 
   el.composer.addEventListener("input", autosize);
@@ -365,4 +404,7 @@ function applyTheme() {
   if (agentName && document.activeElement !== agentName) agentName.value = preferences.agent_name || "";
   const voiceListen = $("#voice-listen-input");
   if (voiceListen && document.activeElement !== voiceListen) voiceListen.value = preferences.voice_listen_seconds || 8;
+  // Largura do painel do browser guardada nas preferências (não se mexe a meio de um arrasto).
+  if (preferences.browser_width >= 300 && !document.body.classList.contains("resizing"))
+    document.documentElement.style.setProperty("--browser-width", preferences.browser_width + "px");
 }

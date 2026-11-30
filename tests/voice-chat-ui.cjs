@@ -35,7 +35,10 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
         get_voice_input: async () => ({ok: true, ready: true, reason: '', model: 'ggml-small-q5_1.bin', max_seconds: 300, sample_rate: 16000,
           speech: window.voice.speech ? {ready: true, reason: '', voice: window.voice.chosen, voices: ['pt_PT-miro-medium', 'pt_PT-tugao-medium']} : {ready: false, reason: 'Falta a voz: instala «Piper (texto para voz, local)» em Ferramentas.'}}),
         set_preference: async (key, value) => { window.voice.prefs.push([key, value]); if (key === 'voice_name') window.voice.chosen = value; return {ok: true, providers: [], projects: [], conversations: [], preferences: {voice_name: window.voice.chosen}}; },
-        transcribe_voice: async (audio, language, fast) => { window.voice.heard.push({size: audio.length, language, fast}); return window.voice.replies.shift() || {ok: true, text: 'Que horas são?', duration: 1, seconds: 0.2}; },
+        transcribe_voice: async (audio, language, fast) => {
+          // aquecimento do Whisper ao ligar a voz (0,4 s de silêncio, desde 26/11): conta-se à parte, não é uma frase ouvida
+          if (audio.length < 20000) { window.voice.warm = (window.voice.warm || 0) + 1; return {ok: true, text: '', duration: 0.4, seconds: 0.05}; }
+          window.voice.heard.push({size: audio.length, language, fast}); return window.voice.replies.shift() || {ok: true, text: 'Que horas são?', duration: 1, seconds: 0.2}; },
         chat: async (text) => {
           window.voice.chats.push(text);
           window.startStream();
@@ -73,6 +76,7 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
     assert.equal(await button.getAttribute('data-mode'), 'listening');
     await page.waitForTimeout(600);
     assert.equal(await page.evaluate(() => window.voice.heard.length), 0, 'em silêncio não transcreve nada');
+    assert.equal(await page.evaluate(() => window.voice.warm), 1, 'ao ligar, aquece o Whisper uma vez');
     await page.evaluate(() => { window.voice.tone.value = 0.5; });
     await page.waitForFunction(() => document.querySelector('#btn-voice-chat').dataset.mode === 'hearing');
     await page.waitForTimeout(900);
@@ -168,8 +172,10 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
     assert.equal(await page.evaluate(() => window.voice.chats.length), chats, 'desligada, não envia mais nada');
     // Configurações: escolher a voz entre as instaladas diz uma frase de exemplo com a voz nova
     await page.click('#btn-settings');
-    await page.waitForFunction(() => document.querySelectorAll('#voice-name-select option').length === 2);
-    assert.deepEqual(await page.locator('#voice-name-select option').allTextContents(), ['miro (Portugal)', 'tugao (Portugal)']);
+    // (desde 26/11 o seletor junta às vozes Piper instaladas as duas vozes naturais do Edge, que são online)
+    await page.waitForFunction(() => document.querySelectorAll('#voice-name-select option').length === 4);
+    assert.deepEqual((await page.locator('#voice-name-select option').allTextContents()).slice(0, 2), ['miro (Portugal)', 'tugao (Portugal)']);
+    assert.deepEqual(await page.locator('#voice-name-select option').evaluateAll((nodes) => nodes.slice(2).map((n) => n.value)), ['edge:pt-PT-RaquelNeural', 'edge:pt-PT-DuarteNeural']);
     assert.equal(await page.inputValue('#voice-name-select'), 'pt_PT-miro-medium');
     const before = await page.evaluate(() => window.voice.said.length);
     await page.selectOption('#voice-name-select', 'pt_PT-tugao-medium');

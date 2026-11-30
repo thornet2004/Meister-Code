@@ -1,4 +1,5 @@
-// Barra de modelos: um seletor por coisa (conversa, código, imagem, vídeo, áudio), sempre à vista; nada é escolhido pela app.
+// Modelos ativos (Configurações → «Modelos ativos», desde o redesenho de 29/11): um seletor por coisa (conversa, código,
+// imagem, vídeo, áudio); nada é escolhido pela app; os auxiliares escondem-se a quem usa a rig com chave de amigo.
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const {pathToFileURL}=require('node:url');
 const path=require('node:path');
@@ -35,7 +36,12 @@ const assert=require('node:assert/strict');
     await page.goto(pathToFileURL(path.resolve('web/index.html')).href);
     await page.waitForFunction(()=>document.querySelector('#sel-chat').value==='router::shared');
 
-    // os cinco seletores estão sempre à vista, cada um com os modelos da sua categoria agrupados por provedor
+    // os seletores saíram da caixa de mensagem: vivem nas Configurações
+    assert.equal(await page.locator('.composer #sel-chat').count(),0,'a caixa de mensagem já não tem seletores de modelo');
+    assert.equal(await page.locator('#sel-chat').isVisible(),false,'fechadas as Configurações, não se veem');
+    await page.click('#btn-settings');
+    await page.waitForSelector('#models-section',{state:'visible'});
+    // sem rig nenhuma, os cinco estão à vista, cada um com os modelos da sua categoria agrupados por provedor
     for (const selector of ['#sel-chat','#sel-code','#sel-image','#sel-video','#sel-audio']) assert.equal(await page.locator(selector).isVisible(),true,selector);
     assert.deepEqual(await groups('#sel-chat'),[['OpenRouter',['DeepSeek · 128,0k','Outro chat']],['Segundo provedor — sem chave',['Chat alternativo','Modelo com ID repetido']]]);
     assert.deepEqual(await groups('#sel-code'),[['OpenRouter',['Outro chat']]],'«Código» só lista os modelos de conversa da categoria código');
@@ -72,6 +78,8 @@ const assert=require('node:assert/strict');
     await page.reload();
     await page.waitForFunction(()=>document.querySelector('#sel-chat').value==='other::shared');
     assert.deepEqual([await page.inputValue('#sel-code'),await page.inputValue('#sel-image'),await page.inputValue('#sel-audio')],['router::r2','router::image','audio::voice']);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#models-section',{state:'visible'});
 
     // tirar a escolha também é uma escolha do utilizador
     await page.selectOption('#sel-image','');
@@ -79,20 +87,24 @@ const assert=require('node:assert/strict');
     assert.deepEqual(await page.evaluate(()=>window.pickerCalls.at(-1)),['image','','']);
 
     await page.screenshot({path:'tests/provider-picker-wide.png'});
-    await page.click('#btn-browser');
-    await page.waitForFunction(()=>document.querySelector('.layout').classList.contains('browser-open'));
     for (const width of [1440,1000,900,420]) {
       await page.setViewportSize({width,height:900});
-      const bounds=await page.locator('.composer').boundingBox();
+      const bounds=await page.locator('#models-section').boundingBox();
       for (const selector of ['#sel-chat','#sel-code','#sel-image','#sel-video','#sel-audio']) {
         const field=await page.locator(selector).boundingBox();
-        assert(field.x>=bounds.x && field.x+field.width<=bounds.x+bounds.width+1,selector+' overflows composer at '+width);
+        assert(field.x>=bounds.x && field.x+field.width<=bounds.x+bounds.width+1,selector+' sai da secção «Modelos ativos» a '+width);
       }
     }
     await page.screenshot({path:'tests/provider-picker-narrow.png'});
+    // quem usa a rig com chave de AMIGO não vê os auxiliares; o dono/admin vê-os, mesmo em modo online
+    const hiddenSlots=()=>page.evaluate(()=>['#sel-chat','#sel-code','#sel-image','#sel-video','#sel-audio'].map(sel=>document.querySelector(sel).closest('.model-slot').classList.contains('hidden')));
+    await page.evaluate(()=>applyState({...window.pickerState(),rig:{enabled:false,has_key:true,admin:false}}));
+    assert.deepEqual(await hiddenSlots(),[false,false,true,true,true],'amigo: só conversa e código');
+    await page.evaluate(()=>applyState({...window.pickerState(),rig:{enabled:false,has_key:true,admin:true}}));
+    assert.deepEqual(await hiddenSlots(),[false,false,false,false,false],'admin em modo online: vê tudo');
     await page.evaluate(()=>applyState({ok:true,providers:[],projects:[],conversations:[],selections:{}}));
     for (const selector of ['#sel-chat','#sel-code','#sel-image','#sel-video','#sel-audio']) assert.equal(await page.locator(selector).isDisabled(),true,selector);
     assert.deepEqual(errors,[]);
-    console.log('PASS: model slots — five always-visible pickers grouped by provider, nothing chosen by the app, independent choices, duplicate model IDs, separate code model, persistence, clearing, narrow layout');
+    console.log('PASS: model slots — pickers live in Settings, five grouped by provider, auxiliaries hidden for rig friends, nothing chosen by the app, independent choices, duplicate model IDs, separate code model, persistence, clearing, narrow layout');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

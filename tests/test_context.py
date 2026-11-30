@@ -298,6 +298,20 @@ class ContextTests(unittest.TestCase):
         self.assertFalse(self.app.set_preference('agent_name', 123)['ok'])
         self.assertEqual(self.app.set_preference('agent_name', '')['preferences']['agent_name'], '', 'pode voltar a vazio')
 
+    def test_browser_width_is_saved_and_bounded(self):
+        self.assertEqual(self.app.get_state()['preferences']['browser_width'], 0, 'por omissão 0: largura de origem')
+        self.assertEqual(self.app.set_preference('browser_width', 640)['preferences']['browser_width'], 640)
+        self.assertEqual(self.app.get_state()['preferences']['browser_width'], 640, 'fica guardada')
+        self.assertFalse(self.app.set_preference('browser_width', 299)['ok'], 'menos de 300 é recusado')
+        self.assertFalse(self.app.set_preference('browser_width', 4001)['ok'], 'mais de 4000 é recusado')
+        self.assertFalse(self.app.set_preference('browser_width', 'larga')['ok'], 'texto é recusado')
+
+    @unittest.skipUnless(sys.platform == 'win32', 'a leitura da área de transferência é só do Windows')
+    def test_clipboard_text_returns_text_for_right_click_paste(self):
+        result = self.app.clipboard_text()
+        self.assertTrue(result['ok'], result.get('error'))
+        self.assertIsInstance(result['text'], str, 'sem texto na área de transferência devolve cadeia vazia')
+
     def test_voice_listen_seconds_is_bounded(self):
         """Segundos de escuta depois da chamada pelo nome (pedido do user, 24/11/2026: a janela era curta demais)."""
         self.assertEqual(self.app.get_state()['preferences']['voice_listen_seconds'], 8, 'por omissão 8 segundos')

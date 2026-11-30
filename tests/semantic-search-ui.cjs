@@ -12,7 +12,7 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
         providers: [{id: 'local', name: 'Ollama', kind: 'ollama', local: true, models: ['nomic-embed-text']}, {id: 'nuvem', name: 'OpenAI', kind: 'openai', local: false, models: []}]});
       window.pywebview = {api: {
         get_state: async () => ({ok: true, providers: [], projects: [], conversations: []}),
-        get_conversation: async () => ({ok: true, messages: []}),
+        get_conversation: async () => ({ok: true, messages: [{role:'assistant',text:'Conversa de ensaio.'}]}),
         get_project_context: async () => ({ok: true, workspace: 'C:/projeto', index: null, search: {results: [], index: null}, symbols: {results: []}, continuity: {decisions: [], tasks: []}}),
         get_semantic_search: async () => {
           if (sem.job && sem.job.state === 'running' && ++sem.polls >= 2) { sem.job = {state: 'done', message: '12 excertos novos; 0 por indexar.'}; sem.index = {state: 'ready', chunks: 12, files: 3, pending: 0}; }

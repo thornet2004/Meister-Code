@@ -13,7 +13,7 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
       const base = {ok: true, used: 1200, limit: 128000, percent: 0.9, parts: {}, total_messages: 0, older: 0, history_window: 40};
       window.pywebview = {api: {
         get_state: async () => ({ok: true, providers: [], projects: [], conversations: []}),
-        get_conversation: async () => ({ok: true, messages: []}),
+        get_conversation: async () => ({ok: true, messages: [{role:'assistant',text:'Conversa de ensaio.'}]}),
         get_context_usage: async () => (window.taskStore === null ? base : {...base, tasks: window.taskStore}),
         update_context_record: async (kind, text, id, state) => {
           window.taskCalls.push([kind, text, id, state]);

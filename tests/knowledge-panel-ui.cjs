@@ -12,7 +12,7 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
         .map((n) => ({id: n.id, titulo: n.titulo, tipo: n.tipo, ref: n.ref, etiquetas: n.etiquetas, trecho: n.texto.slice(0, 300)}));
       window.pywebview = {api: {
         get_state: async () => ({ok: true, providers: [], projects: [], conversations: []}),
-        get_conversation: async () => ({ok: true, messages: []}),
+        get_conversation: async () => ({ok: true, messages: [{role:'assistant',text:'Conversa de ensaio.'}]}),
         get_notes: async (query = '', _limit = 50) => { kn.calls.push(['get', query]); return {ok: true, notas: lista(query)}; },
         read_note: async (id) => { const n = kn.notas.find((x) => x.id === id); return n ? {ok: true, encontrada: true, nota: {...n}} : {ok: true, encontrada: false}; },
         save_note: async (titulo, texto, etiquetas, tipo, ref, id) => {

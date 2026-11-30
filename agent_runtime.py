@@ -13,6 +13,7 @@ PROFILES={
 }
 READ_TOOLS={'listar_pasta','ler_ficheiro','ler_codigo','pesquisar_ficheiros','pesquisar_conteudo','git_consultar','lsp_diagnosticos','memoria_consultar','skills_listar','skill_carregar','agente_delegar','agentes_tarefas','agente_resultado','projeto_verificacoes','indice_actualizar','codigo_contexto','codigo_semantico','codigo_simbolos','lsp_navegar','contexto_consultar','conhecimento_procurar','conhecimento_ler'}
 READ_TOOLS|={'processos_listar','processo_resultado'}
+READ_TOOLS|={'rig_temp_listar'}  # só leitura; o rig_executar é de implementar
 CHILD_TOOLS=READ_TOOLS-{'agente_delegar'}
 TASK_PROFILES={'explore':('Explorar','Pesquisa os ficheiros relevantes e devolve factos com caminhos e linhas. Não alteres ficheiros nem executes comandos.'),'plan':('Planear',PROFILES['plan']['prompt']),'review':('Rever',PROFILES['review']['prompt'])}
 TASK_PROFILES['build']=('Implementar e verificar em área isolada','Implementa na worktree/cópia indicada. Lê antes de editar, usa patches e LSP. Consulta projeto_verificacoes; executa projeto_validar e corrige as falhas. Se faltarem dependências, projeto_preparar instala-as na área de trabalho, sujeito às aprovações configuradas. Não tens shell genérico nem MCP. A app verifica a proposta antes de concluir e as alterações exigem revisão antes de aplicar ao original.')

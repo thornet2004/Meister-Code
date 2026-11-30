@@ -366,6 +366,41 @@ class RigBridgeTests(unittest.TestCase):
         self.assertEqual(corte, sorted(corte, reverse=True), 'os aparados são sempre os mais antigos (sem buracos)')
         self.assertIn('janela de contexto', steps)
 
+    def test_when_the_overflow_is_the_conversation_it_compacts_and_continues(self):
+        """Pedido do user (28/11/2026): um trabalho longo não pode parar ao exceder o contexto. Quando o inchaço é a
+        própria conversa (e não resultados de ferramentas para cortar), a app resume o histórico e repete o pedido."""
+        import api
+        import providers
+        # estabelece a conversa ativa e depois enche-a de histórico (só conversa, sem resultados de ferramentas para cortar)
+        with patch('providers.get_chat_adapter', return_value=lambda *a, **k: dict(content='pronto', tool_calls=[])):
+            self.app.chat('arranca')
+        meta_dir, _ = self.config.resolve_context(self.config.load_config())
+        historia = api._load_conversation(meta_dir)
+        for i in range(18):
+            historia.append(dict(role='user', text='pergunta %d' % i, created_at='t', media=[], files=[]))
+            historia.append(dict(role='assistant', text='resposta %d' % i, created_at='t', steps=[]))
+        api._save_conversation(historia, meta_dir)
+        cfg = self.config.load_config()
+        cfg['providers'][-1]['models'][0]['defaults'] = {}  # janela desconhecida (limite 0): sem corte preventivo
+        self.config.save_config(cfg)
+        calls = []
+
+        def adapter(provider, model, messages, tools=None, params=None):
+            if messages and 'Resume o histórico' in (messages[0].get('content') or ''):
+                return dict(content='Resumo factual do trabalho até aqui.', tool_calls=[])  # a chamada de compactação
+            calls.append(len(messages))
+            if len(calls) == 1:
+                raise providers.ProviderError('Erro HTTP 400: {"error":{"code":400,"message":"request (66514 tokens) '
+                                              'exceeds the available context size (40000 tokens)","type":"exceed_context_size_error"}}')
+            return dict(content='Continuei o trabalho.', tool_calls=[])
+        with patch('providers.get_chat_adapter', return_value=adapter):
+            answer = self.app.chat('continua a pesquisa')
+        self.assertTrue(answer['ok'], answer)
+        self.assertEqual(len(calls), 2, 'rebentou uma vez, compactou e repetiu — não parou')
+        conv = api._load_conversation(meta_dir)
+        self.assertTrue(any(m.get('role') == 'summary' for m in conv), 'a conversa foi compactada (ficou um resumo)')
+        self.assertIn('janela de contexto', [s['title'] for s in conv[-1].get('steps', [])])
+
     def test_a_long_request_is_stopped_by_the_users_limits_not_by_a_hidden_ceiling(self):
         """Pedido do user (24/11/2026): sai o teto fixo de 25 rondas; mandam os limites dele, com 4 milhões de tokens por omissão."""
         import execution_limits

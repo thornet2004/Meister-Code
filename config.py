@@ -218,11 +218,13 @@ def default_config() -> dict:
             # Aparência
             "theme": "system",
             "density": "comfortable",
-            "auto_compact": False,
+            "auto_compact": True,
             # Nome por que o agente responde na conversa por voz; vazio = responde a tudo o que ouve.
             "agent_name": "",
             # Segundos que o agente fica à escuta depois de ser chamado pelo nome, à espera da pergunta.
             "voice_listen_seconds": 8,
+            # Largura (px) do painel do browser integrado, definida a arrastar; 0 = a de origem.
+            "browser_width": 0,
             "agent_profile": "build",
             "agent_models": {},
             # Filtro de apresentação das integrações MCP (não altera servidores).
@@ -325,7 +327,7 @@ def load_config() -> dict:
             cfg["preferences"]["theme"] = "system"
         if cfg["preferences"].get("density") not in ("comfortable", "compact"):
             cfg["preferences"]["density"] = "comfortable"
-        cfg["preferences"]["auto_compact"] = bool(cfg["preferences"].get("auto_compact", False))
+        cfg["preferences"]["auto_compact"] = bool(cfg["preferences"].get("auto_compact", True))
         name = cfg["preferences"].get("agent_name", "")
         cfg["preferences"]["agent_name"] = name.strip()[:40] if isinstance(name, str) else ""
         try:
@@ -333,6 +335,11 @@ def load_config() -> dict:
         except (TypeError, ValueError):
             secs = 8
         cfg["preferences"]["voice_listen_seconds"] = min(30, max(2, secs))
+        try:
+            width = int(cfg["preferences"].get("browser_width", 0))
+        except (TypeError, ValueError):
+            width = 0
+        cfg["preferences"]["browser_width"] = min(4000, max(300, width)) if width else 0
         # Limites por pedido guardados com o valor antigo por omissão (200 mil tokens) passam para o novo (4 milhões):
         # pedido do user, 24/11/2026 — não quer ter de o mudar à mão em cada instalação.
         saved_limits = cfg["preferences"].get("execution_limits")

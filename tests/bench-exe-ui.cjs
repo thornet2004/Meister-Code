@@ -31,7 +31,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),net=
   await page.waitForFunction(()=>document.querySelector('#tools-inventory').textContent.includes('57 operações'));
   await page.fill('#tools-search','');await page.selectOption('#tools-category','Imagem');
   await page.screenshot({path:path.join(__dirname,'tools-inventory-exe.png')});
-  const box=await page.locator('#btn-tools').boundingBox();assert(box&&box.x>=0&&box.x+box.width<=1200,'Botão fora da janela.');
+  const box=await page.locator('#btn-shell-menu').boundingBox();assert(box&&box.x>=0&&box.x+box.width<=1200,'Topo fora da janela.');
   const report={packaged_exe:true,bench_integrations:result.bench.length,installed:25,driver_dependencies:['Lemon','PortSniffer'],mcp:tests};
   fs.writeFileSync(path.join(__dirname,'bench-exe-result.json'),JSON.stringify(report,null,2));console.log('PASS',JSON.stringify(report));
  }finally{

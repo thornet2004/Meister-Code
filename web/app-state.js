@@ -24,6 +24,8 @@ const state = {
 
 let pendingAttachments = []; // {name, mime, b64, isImage, previewUrl}
 let attachmentReads = 0;
+let attachTarget = "chat";    // destino do próximo ficheiro escolhido: "chat" (anexo) ou "rig" (pasta temp da rig)
+let rigUploadReady = false;   // a rig está ligada e esta chave é de admin (updateGpuAccess mantém-no)
 let chatBusy = false;
 let compacting = false;
 let terminalBusy = false;

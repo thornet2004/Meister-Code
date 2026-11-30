@@ -184,6 +184,7 @@ function renderRig() {
   const showAdmin = !!(rig.enabled && rig.admin && rig.address);   // só aparece se a chave for de administrador
   $("#rig-admin").classList.toggle("hidden", !showAdmin);
   if ($("#btn-rig-admin")) $("#btn-rig-admin").classList.toggle("hidden", !showAdmin);   // o mesmo botão na barra do topo
+  if (window.updateGpuAccess) window.updateGpuAccess(showAdmin);   // barra de GPUs: só admin
   if (box.dataset.bound) return;
   box.dataset.bound = "1";
   $("#rig-admin").onclick = () => {
@@ -282,6 +283,9 @@ function slotModels(provider, slot, current) {
 }
 function fillModelPicker() {
   const local = !!(state.rig && state.rig.enabled);
+  // Modelos auxiliares (imagem/vídeo/áudio): escondem-se aos AMIGOS da rig (têm chave dela mas não são admin).
+  // O dono/admin vê-os em qualquer modo (online incluído), e quem não tem rig nenhuma também — é dono da sua app.
+  const admin = !(state.rig && state.rig.has_key && !state.rig.admin);
   for (const slot of MODEL_SLOTS) {
     const select = el.slots?.[slot];
     if (!select) continue;
@@ -304,8 +308,11 @@ function fillModelPicker() {
     if (select.options.length <= 1) first.textContent = "(sem modelos)";
     select.disabled = modelPickerBusy || select.options.length <= 1;
     select.classList.toggle("unset", !select.value);
-    // «Provedor local»: só se usam os modelos da rig; um campo sem modelos dela nem aparece, para não induzir em erro
-    select.closest(".model-slot")?.classList.toggle("hidden", local && select.options.length <= 1);
+    // «Provedor local»: só se usam os modelos da rig; um campo sem modelos dela nem aparece, para não induzir em erro.
+    // Auxiliares (imagem/vídeo/áudio) escondem-se também a quem não é admin da rig.
+    const auxOnly = slot === "image" || slot === "video" || slot === "audio";
+    const hide = (local && select.options.length <= 1) || (auxOnly && !admin);
+    select.closest(".model-slot")?.classList.toggle("hidden", hide);
     const chosen = select.selectedOptions[0];
     select.title = select.value ? `${chosen.parentElement.label} · ${chosen.textContent}` : select.getAttribute("aria-label") + ": por escolher";
   }

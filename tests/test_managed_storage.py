@@ -83,6 +83,40 @@ class ManagedStorageTests(unittest.TestCase):
         self.assertFalse(folder.exists())
         self.assertNotIn(active, [x["id"] for x in config.load_config()["conversations"]])
 
+    def test_a_conversation_folder_locked_as_cwd_is_retried_then_warns_clearly(self):
+        """Visto a 28/11/2026: a pasta da conversa pode ficar presa como diretório de trabalho de um subprocesso da
+        app (o Windows recusa apagá-la, «em uso»). A app larga os subprocessos, tenta de novo com paciência e, se
+        mesmo assim não der, avisa em vez de rebentar — sem perder a conversa da lista."""
+        import shutil
+        # fica presa de vez: Reciclagem e apagar falham sempre -> aviso claro; pasta e entrada mantidas
+        state = self.app.create_conversation("Presa")
+        active = state["active_conversation_id"]
+        folder = Path(next(x for x in state["conversations"] if x["id"] == active)["path"])
+        with patch("api_workspaces._dispose_folder", side_effect=OSError("em uso")), \
+                patch("shutil.rmtree", side_effect=OSError("em uso")), patch("time.sleep"):
+            result = self.app.delete_conversation(active, True)
+        self.assertFalse(result["ok"])
+        self.assertIn("Fecha e reabre a app", result["error"])
+        self.assertTrue(folder.exists())
+        self.assertIn(active, [x["id"] for x in config.load_config()["conversations"]])
+        # solta-se à terceira tentativa: repete e apaga
+        calls = [0]
+        real_rmtree = shutil.rmtree
+
+        def flaky(target, *args, **kwargs):
+            calls[0] += 1
+            if calls[0] < 3:
+                raise OSError("ainda em uso")
+            return real_rmtree(target, *args, **kwargs)
+        with patch("api_workspaces._dispose_folder", side_effect=OSError("em uso")), \
+                patch("shutil.rmtree", side_effect=flaky), patch("time.sleep"):
+            result = self.app.delete_conversation(active, True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["deleted_files"], "permanent")
+        self.assertEqual(calls[0], 3, "repetiu até a pasta se soltar")
+        self.assertFalse(folder.exists())
+        self.assertNotIn(active, [x["id"] for x in config.load_config()["conversations"]])
+
     def test_migration_preserves_original_and_rebases_paths(self):
         old = self.settings / "conversations" / "old-conv"
         old.mkdir(parents=True)

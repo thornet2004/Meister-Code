@@ -3,10 +3,68 @@
 // Script clássico: partilha o âmbito global com os outros ficheiros app-*.js (ver index.html).
 
 /* ---------------- Anexos ---------------- */
+// O 📎 pergunta primeiro o destino (só quando a rig está ligada e a chave é de admin);
+// senão anexa à conversa como sempre.
+function chooseAttachTarget() {
+  if (!rigUploadReady) { attachTarget = "chat"; el.fileInput.click(); return; }
+  showModal({
+    title: "Para onde vai o ficheiro?",
+    bodyHTML: '<p class="muted">Anexar à conversa, ou enviar para a pasta temporária da rig (para o agente trabalhar o ficheiro lá — por exemplo o hashcat nas placas).</p>'
+      + '<div class="attach-choices"><button id="attach-to-chat" class="btn ghost">📎 Anexar à conversa</button>'
+      + '<button id="attach-to-rig" class="btn ghost">🖥️ Enviar para a rig</button></div>',
+    okLabel: "Fechar",
+    onOk: () => true,
+  });
+  $("#attach-to-chat").onclick = () => { hideModal(); attachTarget = "chat"; el.fileInput.click(); };
+  $("#attach-to-rig").onclick = () => { hideModal(); attachTarget = "rig"; el.fileInput.click(); };
+}
+
 function onFilesChosen(ev) {
   const files = [...(ev.target.files || [])];
   ev.target.value = "";
-  addAttachmentFiles(files);
+  const target = attachTarget;
+  attachTarget = "chat";
+  if (target === "rig") uploadFilesToRig(files);
+  else addAttachmentFiles(files);
+}
+
+// Envia cada ficheiro escolhido para a pasta temporária da rig e deixa o caminho na caixa de mensagem.
+async function uploadFilesToRig(files) {
+  for (const file of files) {
+    if (file.size > 100 * 1024 * 1024) {
+      showError(`O ficheiro ${file.name} excede o limite de 100 MB para a rig.`);
+      continue;
+    }
+    setStatusMessage(`A enviar ${file.name} para a rig…`);
+    let b64;
+    try { b64 = await fileToBase64(file); }
+    catch { showError(`Não foi possível ler ${file.name}.`); continue; }
+    const res = await call("rig_upload", file.name, b64);
+    if (!res.ok) { showError(res.error || "A rig não aceitou o ficheiro."); continue; }
+    insertRigPath(res.path);
+    setStatusMessage(`Na rig: ${res.path}`);
+  }
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataURL = String(reader.result || "");
+      resolve(dataURL.includes(",") ? dataURL.split(",", 2)[1] : dataURL);
+    };
+    reader.onerror = () => reject(new Error("leitura"));
+    reader.readAsDataURL(file);
+  });
+}
+
+// Deixa o caminho do ficheiro na rig (entre crases) na caixa, para o utilizador — e o agente — o referirem.
+function insertRigPath(path) {
+  const box = el.composer;
+  const ref = "`" + path + "`";
+  box.value = box.value.trim() ? `${box.value.replace(/\s+$/, "")} ${ref}` : ref;
+  autosize();
+  box.focus();
 }
 
 function addAttachmentFiles(files) {
@@ -73,6 +131,55 @@ function bindFileDrop() {
     if (!files.length || Array.from(data.types || []).includes("text/plain")) return;
     event.preventDefault();
     addAttachmentFiles(files);
+  });
+  // Clique direito na caixa de mensagem: menu Cortar / Copiar / Colar / Selecionar tudo.
+  // (O pywebview desliga o menu de contexto do WebView; e ler a área de transferência na página
+  // pede permissão a cada vez — por isso o «Colar» vai buscar o texto ao backend, clipboard_text.)
+  $("#composer").addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const box = event.currentTarget;
+    document.querySelector(".ctx-menu")?.remove();
+    const menu = document.createElement("div");
+    menu.className = "ctx-menu";
+    menu.setAttribute("role", "menu");
+    const close = () => {
+      menu.remove();
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", close);
+    };
+    const outside = (e) => { if (!menu.contains(e.target)) close(); };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    const item = (label, enabled, run) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.textContent = label; button.disabled = !enabled;
+      button.setAttribute("role", "menuitem");
+      button.addEventListener("click", async () => { close(); box.focus(); await run(); });
+      menu.appendChild(button);
+    };
+    const selected = box.selectionStart !== box.selectionEnd;
+    item("Cortar", selected, () => document.execCommand("cut"));
+    item("Copiar", selected, () => document.execCommand("copy"));
+    item("Colar", true, async () => {
+      const result = await call("clipboard_text");
+      if (!result.ok) { showError(result.error); return; }
+      if (!result.text) { setStatusMessage("A área de transferência não tem texto (para imagens ou ficheiros usa Ctrl+V)."); return; }
+      box.focus();
+      // insertText mantém o Ctrl+Z; se o motor o recusar, escreve-se diretamente.
+      if (!document.execCommand("insertText", false, result.text)) {
+        box.setRangeText(result.text, box.selectionStart, box.selectionEnd, "end");
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    item("Selecionar tudo", box.value.length > 0, () => box.select());
+    menu.addEventListener("mousedown", (e) => e.preventDefault());   // não tira o foco (nem a seleção) à caixa
+    document.body.appendChild(menu);
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = Math.max(6, Math.min(event.clientX, window.innerWidth - rect.width - 6)) + "px";
+    menu.style.top = Math.max(6, Math.min(event.clientY, window.innerHeight - rect.height - 6)) + "px";
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", close);
   });
 }
 
@@ -183,8 +290,9 @@ function syncBrowserBounds() {
   const rect = $("#browser-viewport").getBoundingClientRect();
   // Modais HTML devem continuar à frente do controlo nativo.
   const modalOpen = Array.from(document.querySelectorAll(".modal-overlay, .lightbox")).some(node => !node.classList.contains("hidden"));
-  call("browser_layout", {visible: browserNavigated && !modalOpen, x: rect.x, y: rect.y,
-    width: rect.width, height: rect.height, viewport: window.innerWidth});
+  const PAD = 18;   // faixa à esquerda reservada à pega de redimensionar (sempre HTML, nunca sob a vista nativa)
+  call("browser_layout", {visible: browserNavigated && !modalOpen, x: rect.x + PAD, y: rect.y,
+    width: Math.max(1, rect.width - PAD), height: rect.height, viewport: window.innerWidth});
 }
 
 async function navigateBrowser() {

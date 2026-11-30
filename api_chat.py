@@ -32,7 +32,7 @@ from knowledge_store import KnowledgeStore
 from local_tools import GraphMemory, git_query, scoped_path, sqlite_run
 from pathlib import Path
 from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, location as recovery_location
-from tool_catalog import AGENT_TOOLS, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool
+from tool_catalog import AGENT_TOOLS, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool
 from workspace_snapshot import WorkspaceSnapshot
 
 
@@ -69,7 +69,7 @@ class ChatApi:
             if cfg.get("preferences", {}).get("auto_compact") and len(conv) > COMPACT_KEEP_MSGS:
                 usage = self.get_context_usage()
                 if usage.get("ok") and usage.get("percent", 0) >= 90:
-                    compacted = self.compact_context("")
+                    compacted = self._compact_conversation(meta_dir, cfg)
                     if compacted.get("ok"):
                         conv = _load_conversation(meta_dir)
             saved = _save_attachments(attachments, meta_dir)
@@ -280,10 +280,19 @@ class ChatApi:
                         refused = 'image input' in str(exc).lower() or (has_images and ('exceed_context_size' in str(exc) or 'exceeds the available context size' in str(exc)))
                         overflow = re.search(r'exceeds the available context size \((\d+)', str(exc)) if not has_images else None
                         if overflow:
-                            # o servidor diz qual é a janela verdadeira: corta-se a sério (metade) e repete-se uma vez
-                            trimmed = _fit_context(model_messages, int(overflow.group(1)), tools, share=0.5, keep_recent=1)
-                            if not trimmed:raise
-                            steps.append(dict(kind='tool', title='janela de contexto', body='O modelo recusou o pedido por exceder a janela; %d resultado(s) de ferramentas foram encurtados e o pedido foi repetido.' % trimmed, ok=True))
+                            # o servidor diz qual é a janela verdadeira: corta-se a sério (metade) e repete-se
+                            real = int(overflow.group(1))
+                            trimmed = _fit_context(model_messages, real, tools, share=0.5, keep_recent=1)
+                            if trimmed:
+                                steps.append(dict(kind='tool', title='janela de contexto', body='O modelo recusou o pedido por exceder a janela; %d resultado(s) de ferramentas foram encurtados e o pedido foi repetido.' % trimmed, ok=True))
+                            else:
+                                # o inchaço não é de ferramentas, é a própria conversa: resume o histórico e reconstrói, para o trabalho NÃO parar
+                                compacted = self._compact_conversation(meta_dir, cfg)
+                                if not compacted.get('ok'):raise
+                                conv[:] = _load_conversation(meta_dir)
+                                model_messages = _build_model_messages(conv, agent_ctx, tools)
+                                _fit_context(model_messages, real, tools, share=0.5, keep_recent=1)
+                                steps.append(dict(kind='tool', title='janela de contexto', body='O pedido excedia a janela do modelo; a conversa foi compactada automaticamente e o pedido repetido.', ok=True))
                         elif not vision or not refused:raise
                         else:vision = False;model_messages = _without_images(model_messages)
                         res = chat_adapter(provider, model, model_messages, tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
@@ -696,7 +705,7 @@ class ChatApi:
                 return json.dumps({"error":str(exc)},ensure_ascii=False)
         if name in BROWSER_TOOLS:
             return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps)
-        if name in LOCAL_TOOLS:
+        if name in LOCAL_TOOLS or name in RIG_TOOLS:
             return self._dispatch_local_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx, meta_dir, output_dir)
         if name in CODING_TOOLS:
             return self._dispatch_coding_tool(name,tc.get('arguments') or {},agent_ctx,steps)
@@ -783,6 +792,12 @@ class ChatApi:
                     result = store.search(consulta,args.get("limite",20),query_vector=qv,signature=signature or "")
                 elif name == "conhecimento_ler": result = store.read(args.get("id"))
                 else: result = store.forget(args.get("id"))
+            elif name == "rig_executar":
+                result = self._rig_execute(args, agent_ctx)
+            elif name == "rig_temp_listar":
+                result = self._rig_temp_list()
+            elif name == "rig_temp_limpar":
+                result = self._rig_temp_clear()
             elif name == "excel_analisar":
                 import excel_tool
                 provider, model = _resolve_agent_model(config.load_config(), agent_ctx.get("profile", "build"))

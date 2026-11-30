@@ -9,7 +9,7 @@ const SLASH_COMMANDS = [
   { cmd: "/audio", label: "Áudio", hint: "Converter texto em fala", insert: "/audio " },
   { cmd: "/compact", label: "Compactar", hint: "Resumir as mensagens antigas", run: () => compactContext() },
   { cmd: "/nova", label: "Nova conversa", hint: "Começar uma conversa solta", run: () => createConversation() },
-  { cmd: "/modelo", label: "Modelo", hint: "Ir para o seletor de modelo", run: () => el.slots.chat.focus() },
+  { cmd: "/modelo", label: "Modelo", hint: "Escolher modelo nas Configurações", run: () => { document.querySelector("#btn-settings")?.click(); setTimeout(() => el.slots?.chat?.focus(), 150); } },
   { cmd: "/remote-control", label: "Acesso remoto", hint: "Abrir esta conversa no telemóvel (rede de casa ou VPN)", run: () => window.openRemoteControl && window.openRemoteControl() },
 ];
 

@@ -172,6 +172,7 @@ class WorkspaceApi:
                 self._terminal.close()
                 self._shell.close()
                 self._lsp.close()
+                self._mcp.close()   # larga os servidores MCP (correm com cwd no projeto), para a Reciclagem não falhar por «em uso»
                 self._tasks.detach_context(Path(path)/config.STUDIO_DIR_NAME)
                 self._commands.detach_context(Path(path)/config.STUDIO_DIR_NAME)
                 self._validations.detach_context(Path(path)/config.STUDIO_DIR_NAME)
@@ -245,15 +246,26 @@ class WorkspaceApi:
                 self._terminal.close()
                 self._shell.close()
                 self._lsp.close()
+                self._mcp.close()   # os servidores MCP correm com cwd na pasta da conversa; largá-los solta a pasta (senão o Windows recusa apagá-la: «em uso»)
                 self._tasks.detach_context(folder)
                 self._commands.detach_context(folder)
                 self._validations.detach_context(folder)
-                try:
-                    disposed = _dispose_folder(str(folder))
-                except Exception:  # a Reciclagem recusou (ex.: pasta em Program Files) e o user pediu para apagar do disco: apaga mesmo — é dado da app, já validado como subpasta de Conversas
-                    import shutil
-                    shutil.rmtree(folder)
-                    disposed = "permanent"
+                import shutil
+                import time
+                disposed = None
+                for _ in range(8):  # um subprocesso acabado de fechar leva um instante a largar a pasta (que tinha como diretório atual)
+                    try:
+                        disposed = _dispose_folder(str(folder))  # Reciclagem (reversível), se der
+                        break
+                    except Exception:  # a Reciclagem recusou (pasta em Program Files, ou ainda em uso): apaga mesmo — é dado da app, já validado como subpasta de Conversas
+                        try:
+                            shutil.rmtree(folder)
+                            disposed = "permanent"
+                            break
+                        except OSError:
+                            time.sleep(0.4)
+                if disposed is None:
+                    return _err("Não consegui apagar a pasta da conversa: ainda está a ser usada pela app (tem-na como pasta de trabalho). Fecha e reabre a app e tenta apagar outra vez.")
             before = len(cfg.get("conversations", []))
             cfg["conversations"] = [c for c in cfg.get("conversations", []) if c.get("id") != conv_id]
             if len(cfg["conversations"]) == before:

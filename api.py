@@ -60,7 +60,7 @@ from terminal import PowerShellSession
 from terminal_interactive import InteractiveShell
 from mcp_bridge import MCPManager
 from mcp_oauth import OAuthJobs
-from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, _TOOLS, _AGENT_TOOLS
+from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, RIG_TOOLS, _TOOLS, _AGENT_TOOLS
 from agent_runtime import PROFILES,READ_TOOLS,AgentTasks
 import project_validation
 import system_diagnostics
@@ -177,9 +177,20 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))
 
+    def _rig_tools_available(self, cfg) -> bool:
+        """A rig está ligada e esta chave é de administrador (único caso em que o agente pode correr lá)."""
+        try:
+            import rig
+            provider = rig.find(cfg) or {}
+            return bool(provider.get('enabled') and provider.get('admin'))
+        except Exception:
+            return False
+
     def _available_tools(self, cfg, agent_ctx, connect=True):
+        rig_on = self._rig_tools_available(cfg)
         if agent_ctx.get('readonly'):
             candidates=list(LOCAL_TOOLS.values())
+            if rig_on:candidates += list(RIG_TOOLS.values())  # só rig_temp_listar passa o filtro READ_TOOLS
             if agent_ctx.get('on'):candidates += [*_AGENT_TOOLS.values(),*CODING_TOOLS.values(),*AGENT_TOOLS.values()]
             return self._semantic_filter_tools(cfg, agent_ctx, [t for t in candidates if t['function']['name'] in READ_TOOLS])
         tools = [_TOOLS[cap] for cap in ("image", "video", "audio") if _resolve_model(cfg, cap)[0] is not None]
@@ -188,6 +199,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         tools += [tool for name, tool in LOCAL_TOOLS.items() if name != "git_consultar" or shutil.which("git")]
         if self._window is not None and sys.platform == "win32":
             tools += list(BROWSER_TOOLS.values())
+        if agent_ctx.get('on') and rig_on:tools += list(RIG_TOOLS.values())
         if agent_ctx.get('on'):tools += list(CODING_TOOLS.values())
         if agent_ctx.get('on'):tools += list(AGENT_TOOLS.values())
         _meta, workspace = config.resolve_context(cfg)
@@ -265,6 +277,10 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
                 try:value=int(value)
                 except (TypeError,ValueError):return _err('Tempo de escuta inválido (2 a 30 segundos).')
                 if not 2<=value<=30:return _err('Tempo de escuta inválido (2 a 30 segundos).')
+            if key=='browser_width':  # largura do painel do browser, arrastada pelo utilizador (px)
+                try:value=int(value)
+                except (TypeError,ValueError):return _err('Largura do browser inválida (300 a 4000 px).')
+                if not 300<=value<=4000:return _err('Largura do browser inválida (300 a 4000 px).')
             if key=='personality' and value not in ('neutra','sociavel','sarcastico','bruto','profissional'):return _err('Personalidade inválida.')
             if key=='voice_tone' and value not in ('normal','grave','muito_grave','profunda'):return _err('Tom de voz inválido.')
             if key=='voice_engine' and value not in ('piper','edge'):return _err('Motor de voz inválido.')
@@ -282,6 +298,14 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             return self.get_state()
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))
+
+    def clipboard_text(self) -> dict:
+        """Texto da área de transferência, para o «Colar» do clique direito na caixa de mensagem."""
+        try:
+            import clipboard
+            return _ok(text=clipboard.read_text())
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc))
 
     def set_agent_settings(self, data: dict) -> dict:
         """Liga/desliga o agente e define âmbito e modo de aprovação."""

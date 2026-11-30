@@ -210,6 +210,24 @@
 
   // Tira acentos e pontuação para comparar o que se ouviu com o nome, à prova dos tremidos da transcrição.
   const bare = (word) => word.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  // Dist\u00e2ncia de edi\u00e7\u00e3o at\u00e9 1 (barata): true se 'a' e 'b' diferem por \u22641 inser\u00e7\u00e3o/remo\u00e7\u00e3o/troca de letra.
+  function near(a, b) {
+    if (a === b) return true;
+    const la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    let i = 0;
+    while (i < la && i < lb && a[i] === b[i]) i++;
+    if (la === lb) return a.slice(i + 1) === b.slice(i + 1);                      // troca de uma letra
+    return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);  // uma letra a mais/menos
+  }
+  // Uma palavra ouvida corresponde a um peda\u00e7o do nome? Tolera os tremidos do Whisper sem abrir a porta a falsos positivos.
+  function tokenMatch(heard, want) {
+    if (!heard) return false;
+    if (heard === want) return true;
+    if (want.length <= 3 || heard.length < 3) return false;              // nomes/palavras curtas: s\u00f3 exato
+    if (heard.startsWith(want) || want.startsWith(heard)) return true;   // miro/mirou, tugao/tugaozinho
+    return near(heard, want);                                           // uma letra trocada
+  }
   // Decide o que fazer com o que se ouviu: {send} para enviar como mensagem, {wait} para abrir a janela de escuta
   // (chamaste só pelo nome), ou null para ignorar (não é contigo).
   function addressed(text) {
@@ -218,8 +236,8 @@
     const wanted = name.split(/\s+/).map(bare).filter(Boolean);
     if (!wanted.length) return { send: text };
     const tokens = text.trim().split(/\s+/), low = tokens.map(bare);
-    for (let start = 0; start < Math.min(2, tokens.length); start++) {
-      if (wanted.every((w, k) => low[start + k] === w)) {
+    for (let start = 0; start < Math.min(3, tokens.length); start++) {   // o nome pode vir até à 3.ª palavra (fillers/tremidos)
+      if (wanted.every((w, k) => tokenMatch(low[start + k], w))) {
         const rest = tokens.slice(start + wanted.length).join(" ").replace(/^[\s,.:;!?…-]+/, "").trim();
         if (rest) return { send: rest };            // nome e pergunta na mesma frase
         awakeUntil = Date.now() + listenWindowMs();  // só disseste o nome: fica à escuta da pergunta

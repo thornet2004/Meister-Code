@@ -109,6 +109,10 @@
   "defaults": [],
   "params": []
  },
+ "clipboard_text": {
+  "defaults": [],
+  "params": []
+ },
  "compact_context": {
   "defaults": [
    "''"
@@ -581,6 +585,37 @@
   "defaults": [],
   "params": [
    "task_id"
+  ]
+ },
+ "rig_gpus": {
+  "defaults": [],
+  "params": []
+ },
+ "rig_load_status": {
+  "defaults": [],
+  "params": []
+ },
+ "rig_reboot": {
+  "defaults": [],
+  "params": []
+ },
+ "rig_set_fan": {
+  "defaults": [],
+  "params": [
+   "spec"
+  ]
+ },
+ "rig_set_power": {
+  "defaults": [],
+  "params": [
+   "watts"
+  ]
+ },
+ "rig_upload": {
+  "defaults": [],
+  "params": [
+   "name",
+   "b64"
   ]
  },
  "save_git_conflict": {

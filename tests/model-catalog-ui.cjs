@@ -28,6 +28,8 @@ const assert = require('node:assert/strict');
     });
     await page.goto(pathToFileURL(path.resolve('web/index.html')).href);
     await page.waitForFunction(()=>window.catalogSyncCalls.length===1);
+    await page.click('#btn-settings');   // os seletores vivem nas Configurações desde o redesenho de 29/11
+    await page.waitForSelector('#models-section',{state:'visible'});
     assert.deepEqual(await page.locator('#sel-chat option').allTextContents(),['(escolhe um modelo)','Code Model','Vision Chat']);
     assert.deepEqual(await page.locator('#sel-code option').allTextContents(),['(escolhe um modelo)','Code Model'],'o campo «Código» só lista os da categoria código');
     assert.deepEqual(await page.locator('#sel-image option').allTextContents(),['(escolhe um modelo)','Image Model']);
