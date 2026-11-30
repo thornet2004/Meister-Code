@@ -62,6 +62,17 @@ const assert=require('node:assert/strict');
     assert.deepEqual(await page.evaluate(()=>window.pickerCalls),[['audio','audio','voice'],['image','router','image']]);
     assert.equal(await page.inputValue('#sel-chat'),'router::shared','a conversa continua com o seu modelo');
 
+    // o mesmo seletor existe na gaveta, entre as conversas e o controlo remoto: espelha o da conversa e muda-o
+    assert.equal(await page.inputValue('#drawer-model'),'router::shared');
+    assert.deepEqual(await groups('#drawer-model'),await groups('#sel-chat'),'as mesmas opções');
+    assert.equal(await page.evaluate(()=>{const q=document.querySelector('.model-quick');return !!(q.previousElementSibling.querySelector('#conversations-list') && q.nextElementSibling.classList.contains('remote-quick'));}),true,'fica entre as conversas e o controlo remoto');
+    await page.selectOption('#drawer-model','router::r2');
+    await page.waitForFunction(()=>document.querySelector('#sel-chat').value==='router::r2' && !document.querySelector('#sel-chat').disabled);
+    assert.deepEqual(await page.evaluate(()=>window.pickerCalls.at(-1)),['chat','router','r2']);
+    assert.equal(await page.inputValue('#drawer-model'),'router::r2');
+    await page.selectOption('#sel-chat','router::shared');
+    await page.waitForFunction(()=>document.querySelector('#drawer-model').value==='router::shared' && !document.querySelector('#sel-chat').disabled);
+
     // dois provedores com um modelo de ID igual: vai o do provedor escolhido
     await page.selectOption('#sel-chat','other::shared');
     await page.waitForFunction(()=>document.querySelector('#sel-chat').value==='other::shared' && !document.querySelector('#sel-chat').disabled);

@@ -321,6 +321,19 @@ function fillModelPicker() {
   // Modo local: o campo chama-se só «Modelo» e, por baixo, diz-se para que serve cada um (pedido do user, 30/11/2026).
   const label = $("#chat-slot-label");
   if (label) label.textContent = local ? "🧠 Modelo" : "💬 Conversa";
+  // O mesmo seletor na gaveta, entre as conversas e o controlo remoto, para trocar de modelo sem abrir as
+  // Configurações: é um espelho do campo da conversa (mesmas opções, mesmo valor) e muda-o.
+  const quick = $("#drawer-model"), main = el.slots?.chat;
+  if (quick && main) {
+    quick.replaceChildren(...[...main.children].map((node) => node.cloneNode(true)));
+    quick.value = main.value;
+    quick.disabled = main.disabled;
+    quick.title = main.title;
+    quick.classList.toggle("unset", !main.value);
+    quick.onchange = () => { main.value = quick.value; onSlotChange("chat"); };
+    const quickLabel = $("#drawer-model-label");
+    if (quickLabel) quickLabel.textContent = local ? "🧠 Modelo" : "💬 Modelo da conversa";
+  }
   $("#models-hint")?.classList.toggle("hidden", local);
   $("#models-hint-local")?.classList.toggle("hidden", !local);
   const notes = $("#model-notes");
