@@ -44,6 +44,9 @@ class ManagedStorageTests(unittest.TestCase):
         folder = Path(project["path"])
         self.assertEqual(folder.parent, self.app_root / "Projectos")
         self.assertTrue((folder / ".studio" / "project-info.json").exists())
+        brain = folder / "progresso.md"
+        self.assertTrue(brain.exists(), "o cérebro (progresso.md) nasce com o projeto")
+        self.assertIn("O meu projeto — progresso", brain.read_text(encoding="utf-8"))
         self.assertTrue(self.app.delete_project(project["id"], False)["ok"])
         self.assertTrue(folder.exists())
         replacement = self.app.create_project("O meu projeto")

@@ -139,6 +139,7 @@
  "rigDraft": "let",
  "rigLoadPoll": "function",
  "rigLoadTimer": "let",
+ "rigReadyShown": "let",
  "rigUploadReady": "let",
  "rigWasLoading": "let",
  "runPaletteItem": "function",

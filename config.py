@@ -345,8 +345,15 @@ def load_config() -> dict:
         saved_limits = cfg["preferences"].get("execution_limits")
         if isinstance(saved_limits, dict) and saved_limits.get("tokens") == 200000:
             saved_limits["tokens"] = 4000000
+        # 0.7.14: tempo, tokens e chamadas deixam de ter teto por omissão (0 = sem limite). Os valores guardados pelas versões
+        # anteriores eram os tetos antigos, por isso limpam-se UMA vez; o que o user definir depois disso fica como ele puser.
+        cleared = not cfg["preferences"].get("limits_no_ceiling")
+        if cleared:
+            cfg["preferences"]["limits_no_ceiling"] = True
+            if isinstance(saved_limits, dict):
+                saved_limits.update(seconds=0, tokens=0, tool_calls=0)
         normalize_agent(cfg["preferences"])
-        if _migrate_storage(cfg):
+        if _migrate_storage(cfg) or cleared:
             _write_json(path, cfg)
         return cfg
 

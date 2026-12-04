@@ -4,6 +4,7 @@
 
 let rigLoadTimer = null;
 let rigWasLoading = false;
+let rigReadyShown = ""; // modelo que já confirmámos como «pronto na rig» (evita repetir o aviso)
 
 async function rigLoadPoll() {
   let next = 4000;
@@ -28,23 +29,36 @@ async function rigLoadPoll() {
     } else if (tag) tag.classList.add("hidden");
     const box = $("#rig-loading");
     if (box) {
-      if (cur && cur.nome) {
-        const est = cur.estimativa || 180;
-        const pct = Math.min(97, Math.max(1, Math.round((cur.segundos / est) * 100)));
+      const loaded = Array.isArray(res && res.carregados) ? res.carregados : [];
+      const sel = (res && res.modelo) || "";
+      const setBox = (texto, pct) => {
         const t = $("#rig-loading-text");
-        if (t) t.textContent = "⏳ A carregar o modelo " + cur.nome + "… " + pct + "%";
+        if (t) t.textContent = texto;
         const f = $("#rig-loading-fill");
         if (f) f.style.width = pct + "%";
         box.classList.remove("hidden");
+      };
+      if (cur && cur.nome) {
+        const est = cur.estimativa || 180;
+        const pct = Math.min(97, Math.max(1, Math.round((cur.segundos / est) * 100)));
+        setBox("⏳ A carregar o modelo " + cur.nome + "… " + pct + "%", pct);
         rigWasLoading = true;
         next = 1500;
       } else if (rigWasLoading) {
+        // Acabámos de ver uma carga terminar.
         rigWasLoading = false;
-        const t = $("#rig-loading-text");
-        if (t) t.textContent = "✓ Modelo pronto";
-        const f = $("#rig-loading-fill");
-        if (f) f.style.width = "100%";
-        setTimeout(() => box.classList.add("hidden"), 1600);
+        rigReadyShown = sel;
+        setBox("✓ Modelo pronto na rig" + (sel ? ": " + sel : ""), 100);
+        setTimeout(() => box.classList.add("hidden"), 2000);
+      } else if (sel && loaded.indexOf(sel) !== -1 && rigReadyShown !== sel) {
+        // O modelo escolhido já está carregado na rig (ex.: ao arrancar a app): confirma uma vez e esconde.
+        rigReadyShown = sel;
+        setBox("✓ Modelo pronto na rig: " + sel, 100);
+        setTimeout(() => box.classList.add("hidden"), 2500);
+      } else if (!sel) {
+        // Modo online / rig desligada: nada a mostrar.
+        box.classList.add("hidden");
+        rigReadyShown = "";
       }
     }
   } catch (e) {
@@ -54,5 +68,12 @@ async function rigLoadPoll() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  // Ao arrancar: se a rig já tem um modelo carregado, a app passa a usar esse (o seletor acompanha); só quando não há
+  // nenhum carregado é que manda carregar o escolhido, para não esperar pela primeira pergunta.
+  call("rig_preload")
+    .then((res) => {
+      if (res && res.adotado && typeof refreshState === "function") return refreshState();
+    })
+    .catch(() => {});
   rigLoadPoll();
 });

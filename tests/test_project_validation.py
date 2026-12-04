@@ -14,6 +14,13 @@ class ValidationTest(unittest.TestCase):
         (work/'tests').mkdir();(work/'maths.py').write_text('def add(a,b): return a-b\n');(work/'tests/test_maths.py').write_text('import unittest\nfrom maths import add\nclass TestAdd(unittest.TestCase):\n def test_add(self): self.assertEqual(add(2,3),5)\n')
     def execute(self,root=None,meta=None,**kwargs):
         root=root or self.work;meta=meta or self.meta;r=self.runs.start(meta,root,**kwargs);return self.runs.wait(meta,r['id'])
+    def test_big_files_do_not_kill_the_fingerprint(self):
+        """Visto a 04/12/2026: «ValueError: Projeto excede os limites de tamanho da validação» matava o pedido do agente
+        num projeto de jogo com ficheiros acima de 8 MiB."""
+        (self.work/'jogo.py').write_text('x=1\n');big=self.work/'musica.wav';big.write_bytes(b'\0'*(9*1024*1024))
+        first=validation.code_fingerprint(self.work);self.assertEqual(first,validation.code_fingerprint(self.work))
+        (self.work/'jogo.py').write_text('x=2\n');second=validation.code_fingerprint(self.work);self.assertNotEqual(first,second,'o código pequeno continua a contar pelo conteúdo')
+        big.write_bytes(b'\0'*(9*1024*1024+1));self.assertNotEqual(second,validation.code_fingerprint(self.work),'um ficheiro grande conta pelo tamanho e pela data')
     def test_real_unittest_fail_then_pass_and_output(self):
         self.suite(self.work);plan=validation.discover(self.work);self.assertEqual(plan['checks'][0]['id'],'python:unittest')
         failed=self.execute();self.assertEqual(failed['state'],'failed');self.assertIn('AssertionError',failed['checks'][0]['output'])

@@ -134,6 +134,72 @@ class ContextTests(unittest.TestCase):
         messages=api._build_model_messages(api._load_conversation(meta),ctx,[]);payload='\n'.join(m.get('content','') for m in messages if isinstance(m.get('content'),str))
         self.assertIn('PostgreSQL',payload);self.assertIn('Migrar o schema.',payload);self.assertIn('"state": "done"',payload)
         self.assertEqual(self.app.get_project_context()['continuity']['tasks'][0]['state'],'done')
+    def test_precomputed_summary_is_reused_without_calling_the_model_again(self):
+        """Pedido do user (03/12/2026, ideia do OpenCode): o resumo escrito com antecedência em segundo plano é reaproveitado."""
+        import api_context
+        self._chat_model()
+        conv = [{"role": "user" if i % 2 == 0 else "assistant", "text": f"mensagem {i}"} for i in range(20)]
+        meta = self._save(conv)
+        cfg = config.load_config()
+        calls = []
+
+        def adapter(provider, model, messages, tools, params):
+            calls.append(messages)
+            return {"content": "Resumo antecipado.", "tool_calls": []}
+
+        with patch("providers.get_chat_adapter", return_value=adapter):
+            self.assertTrue(self.app._precompute_compaction(meta, cfg), "arranca um resumo em segundo plano")
+            with api_context._PRECOMPUTE_LOCK:
+                thread = api_context._PRECOMPUTED[str(meta)]["thread"]
+            thread.join(5)
+            self.assertFalse(thread.is_alive(), "o resumo de fundo terminou")
+            before = len(calls)
+            self.assertEqual(before, 1, "o resumo foi escrito uma vez, em segundo plano")
+            result = self.app._compact_conversation(meta, cfg)
+        self.assertTrue(result["ok"], result)
+        self.assertTrue(result["used_model"])
+        self.assertEqual(len(calls), before, "a compactação reaproveitou o resumo e não voltou a chamar o modelo")
+        compacted = api._load_conversation(meta)
+        self.assertEqual(compacted[0]["role"], "summary")
+        self.assertIn("Resumo antecipado.", compacted[0]["text"])
+        self.assertEqual(result["kept"], 12)
+
+    def test_few_huge_messages_compact_by_size_and_before_the_next_request(self):
+        """Visto a 04/12/2026: o medidor a 309 % (101 mil tokens numa janela de 32,8 mil) com poucas mensagens, cada uma um
+        turno de mais de cem ações; a compactação só contava mensagens (mais de 12) e nunca actuava."""
+        self._chat_model(window=32000)
+        conv = [{"role": "user", "text": "faz o jogo"}, {"role": "assistant", "text": "INICIO " + "passo " * 30000 + "PONTO_ONDE_FIQUEI"},
+                {"role": "user", "text": "continua"}, {"role": "assistant", "text": "Resposta curta recente."}]
+        meta = self._save(conv)
+        self.assertGreater(self.app.get_context_usage()["percent"], 100)
+        calls = []
+
+        def adapter(provider, model, messages, tools, params):
+            calls.append(messages)
+            if "Resume o histórico" in (messages[0].get("content") or ""):
+                return {"content": "Resumo do trabalho no jogo.", "tool_calls": []}
+            return {"content": "Continuei.", "tool_calls": []}
+
+        with patch("providers.get_chat_adapter", return_value=adapter):
+            answer = self.app.chat("segue")
+        self.assertTrue(answer["ok"], answer)
+        transcript = calls[0][1]["content"]
+        self.assertLess(len(transcript), 13000)
+        self.assertIn("INICIO", transcript)
+        self.assertIn("PONTO_ONDE_FIQUEI", transcript, "o resumo vê o fim do turno enorme, não só o princípio")
+        saved = api._load_conversation(meta)
+        self.assertEqual([m["role"] for m in saved], ["summary", "user", "assistant", "user", "assistant"])
+        self.assertEqual(saved[2]["text"], "Resposta curta recente.", "o recente que cabe fica por inteiro")
+        self.assertLess(self.app.get_context_usage()["percent"], 90)
+        self.assertTrue((Path(meta) / "conversation.before-compact.json").exists(), "a conversa inteira fica guardada ao lado")
+
+        small = self._save([{"role": "user", "text": "olá"}, {"role": "assistant", "text": "olá!"}])
+        result = self.app._compact_conversation(small, config.load_config())
+        self.assertFalse(result["ok"])
+        self.assertIn("não há nada para compactar", result["error"])
+        huge_request = [{"role": "assistant", "text": "x " * 60000}, {"role": "user", "text": "pedido em curso " * 9000}]
+        self.assertEqual(__import__("chat_messages")._compact_keep(huge_request, 32000), 1, "o pedido em curso do utilizador fica sempre")
+
     def test_compact_uses_model_summary_and_instruction(self):
         self._chat_model()
         conv = [{"role": "user" if i % 2 == 0 else "assistant", "text": f"mensagem {i}"} for i in range(20)]

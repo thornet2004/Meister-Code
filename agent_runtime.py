@@ -74,7 +74,6 @@ class AgentTasks:
             if old['state'] not in RESUMABLE:raise ValueError('A tarefa não pode ser retomada neste estado.')
             if Path(old['workspace']).resolve()!=Path(payload['workspace']).resolve():raise ValueError('A tarefa pertence a outro workspace.')
             attempt=int(old.get('attempt',1))+1
-            if attempt>21:raise ValueError('Limite de vinte retomas atingido.')
             archive=Path(meta)/'agent-attempts'/key/(str(attempt-1)+'.json');atomic(archive,json.dumps(old,ensure_ascii=False,indent=2).encode())
             data={k:v for k,v in old.items() if k not in ('recovery','progress','result','steps','proposal','validation')};data.update(state='queued',owner_pid=os.getpid(),owner_identity=process_identity(),attempt=attempt,updated_at=now(),provider_id=payload['provider']['id'],model_id=payload['model']['id'],usage={},message='Retoma solicitada na interface.')
             job=dict(meta=str(meta),data=data,payload=payload,event=threading.Event(),done=threading.Event(),persist=True);payload['resume']=True

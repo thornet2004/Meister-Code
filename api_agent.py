@@ -9,6 +9,7 @@ instância através de ``self``.
 from __future__ import annotations
 
 import agent_isolation
+import itertools
 import config
 import json
 import project_guidance
@@ -168,7 +169,6 @@ class AgentApi:
             elif name=='agente_resultado':result=self._tasks.wait(meta,args.get('id',''),args.get('esperar_segundos',0))
             elif name=='agente_delegar':
                 if ctx.get('subagent'):raise ValueError('Subagentes não podem criar outros subagentes.')
-                if ctx.get('_delegated_count',0)>=6:raise ValueError('Limite de seis subagentes por pedido atingido.')
                 result=self._start_agent_task(cfg,ctx,meta,args.get('perfil',''),args.get('tarefa',''));ctx['_delegated_count']=ctx.get('_delegated_count',0)+1
             else:raise ValueError('Ferramenta de agente desconhecida.')
             body=json.dumps(result,ensure_ascii=False)
@@ -234,6 +234,7 @@ class AgentApi:
         journal=payload.get('_journal')
         ctx=dict(on=True,scope='project',base=workspace,approval=config.normalize_agent(cfg.setdefault('preferences',{}))['approval'] if build else 'auto',profile='build' if build else 'review' if task['profile']=='review' else 'plan',readonly=not build,subagent=True,isolated_build=build,_guidance_root=workspace,_standalone_checkpoint_meta=str(meta),_cancel_event=cancel,_recovery_journal=journal)
         ctx['_hook_plan']=payload.get('_hook_plan',{})
+        if hasattr(self,'_live_agent_ctxs'):self._live_agent_ctxs.append(ctx)  # mudança de modo a meio vale logo (api.set_agent_settings)
         candidates=[*_AGENT_TOOLS.values(),*LOCAL_TOOLS.values(),*CODING_TOOLS.values(),*AGENT_TOOLS.values()]
         tools=[t for t in candidates if t['function']['name'] in (BUILD_CHILD_TOOLS if build else CHILD_TOOLS)]
         self._attach_project_context(ctx,meta,task['prompt'],True)
@@ -246,9 +247,11 @@ class AgentApi:
         if payload.get('resume') and journal:messages.append(dict(role='user',content=journal.prompt()+'\nOrientação atual da retoma (tem precedência sobre o pedido original): '+payload.get('resume_instruction','')))
         adapter=providers.get_chat_adapter(provider.get('kind',''));state='limited'
         limits=ExecutionLimits(cfg.get('preferences',{}).get('execution_limits'))
-        validation_rounds=0;last_validation=None;limit_explained=False
-        for _ in range(12):
-            if limits.reason():parts.append('['+limits.reason()+']');limit_explained=True;break
+        validation_rounds=0;last_validation=None
+        # Sem teto de ciclos nem de chamadas por ciclo (pedido do user, 03/12/2026: «tira os limites dos subagentes»): mandam os
+        # «Limites por pedido» dele (0 = sem limite), o cancelar e o aviso de chamadas repetidas.
+        for _ in itertools.count():
+            if limits.reason():parts.append('['+limits.reason()+']');break
             if cancel.is_set():state='cancelled';break
             result=adapter(provider,model,messages,tools,{'_on_delta':lambda text:None,'_cancel':cancel})
             limits.add_usage(result.get('usage') or {})
@@ -260,9 +263,8 @@ class AgentApi:
             if result.get('cancelled') or cancel.is_set():state='cancelled';break
             interruption=providers.interruption(result)
             if interruption:
-                state=interruption['state'];parts.append('['+interruption['message']+']');limit_explained=True;break
+                state=interruption['state'];parts.append('['+interruption['message']+']');break
             calls=result.get('tool_calls') or []
-            if len(calls)>16:raise ValueError('O subagente excedeu o limite de 16 chamadas de ferramentas num ciclo.')
             if not calls:
                 if not build:state='completed';break
                 if not ctx.get('_end_hooks_done'):
@@ -284,13 +286,13 @@ class AgentApi:
                 if limits.reason():break
                 if cancel.is_set():break
                 output=self._handle_tool(cfg,call,[],steps,ctx,meta,Path(workspace))
-                limits.observe(call,output)
+                nudge=limits.observe(call,output)
                 if len(output)>50000:output=json.dumps(dict(truncated=True,text=output[:45000]),ensure_ascii=False)
+                if nudge:output+=nudge  # chamadas repetidas: avisa o modelo e segue, em vez de parar
                 messages.append(dict(role='tool',tool_call_id=call.get('id',''),content=output))
                 if journal:journal.progress('\n\n'.join(parts),steps,usage)
         text='\n\n'.join(parts).strip()
         if ctx.get('_hooks_blocked'):state='validation_failed';text+='\n[Hooks obrigatórios por resolver.]'
-        if state=='limited' and not limit_explained:text+='\n[Limite de 12 ciclos atingido; análise incompleta.]'
         if not text:text='Sem resposta final.'
         secret=provider.get('api_key','')
         if secret:

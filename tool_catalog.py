@@ -55,9 +55,18 @@ RIG_TOOLS = {
 }
 
 
-def describe_tools(tools):
-    descriptions = ["- " + t["function"]["name"] + ": " + t["function"]["description"] for t in tools or []]
-    result = "\n\nFerramentas realmente disponíveis neste turno:\n" + ("\n".join(descriptions) or "Nenhuma.")
+def describe_tools(tools, brief=False, hidden=()):
+    """Lista das ferramentas para as instruções. ``brief``: só os nomes (a descrição de cada uma já vai no esquema enviado ao
+    modelo; repeti-la aqui custava ~3 400 tokens, medido a 04/12/2026). ``hidden``: grupos que ficaram de fora neste turno."""
+    if brief:
+        result = ("\n\nFerramentas realmente disponíveis neste turno (a descrição de cada uma está na definição da ferramenta): "
+                  + (", ".join(t["function"]["name"] for t in tools or []) or "nenhuma") + ".")
+        if hidden:
+            result += ("\nPara poupar a janela de contexto, ficaram de fora deste turno as ferramentas de: " + "; ".join(hidden) +
+                       ". Se precisares de alguma, diz ao utilizador para a referir no pedido; não finjas que a usaste.")
+    else:
+        descriptions = ["- " + t["function"]["name"] + ": " + t["function"]["description"] for t in tools or []]
+        result = "\n\nFerramentas realmente disponíveis neste turno:\n" + ("\n".join(descriptions) or "Nenhuma.")
     if any(t["function"]["name"] in BROWSER_TOOLS for t in tools or []):
         result += ("\nO browser é o da própria app. Usa-o autonomamente quando necessário para cumprir o pedido, "
                    "sem perguntar ao utilizador se podes navegar ou interagir. Lê a página antes de agir; usa as referências "
@@ -112,6 +121,45 @@ AGENT_TOOLS = {item['function']['name']:item for item in [
     tool('agentes_tarefas','Lista tarefas de subagentes do projeto/conversa e os seus estados.'),
     tool('agente_resultado','Consulta o resultado e a evidência de uma tarefa. Pode aguardar até 10 segundos para evitar consultas repetidas.',{'id':{'type':'string'},'esperar_segundos':{'type':'integer','minimum':0,'maximum':10}},['id']),
 ]}
+
+
+# Envio magro para modelos de janela pequena (04/12/2026). Medido na rig com o tokenizador do qwen3-coder-heretic (janela de
+# 32 768): as instruções gastavam ~5 400 tokens e as definições das ferramentas ~8 800, ou seja ~40 % da janela antes de
+# qualquer conversa. Até BRIEF_WINDOW a lista das instruções leva só os nomes; até SLIM_WINDOW os grupos abaixo só entram
+# quando o pedido fala deles (ou já foram usados nesta conversa). O núcleo de ficheiros, código, comandos e tarefas vai sempre.
+BRIEF_WINDOW = 80000
+SLIM_WINDOW = 40000
+_SLIM_GROUPS = [
+    ('browser e internet', r'internet|\bweb\b|\bsites?\b|\burl\b|https?:|browser|naveg|online|google|p[aá]gina|\blinks?\b|pesquisa na|procura na',
+     {'browser_abrir', 'browser_ler', 'browser_clicar', 'browser_escrever', 'browser_tecla', 'browser_deslocar', 'browser_navegar'}),
+    ('rig (hashcat e ficheiros enviados para lá)', r'\brig\b|hashcat|placas|password|palavra-passe|\.rar\b|\.zip\b|\.7z\b|\bhash',
+     {'rig_executar', 'rig_temp_listar', 'rig_temp_limpar'}),
+    ('bases de dados SQLite', r'sqlite|base de dados|bases de dados|\.db\b|\bsql\b|tabela', {'sqlite_schema', 'sqlite_consultar', 'sqlite_executar'}),
+    ('Excel', r'excel|\.xlsx?\b|\.xlsm\b|folha de c[aá]lculo', {'excel_analisar'}),
+    ('imagem, vídeo e áudio', r'imagem|imagens|foto|desenh|v[ií]deo|[aá]udio|\bvoz\b|logotipo|[ií]cone|ilustra', {'gerar_imagem', 'gerar_video', 'gerar_audio'}),
+    ('memória e base de conhecimento', r'mem[oó]ria|lembra|esquece|conhecimento|\bnotas?\b|memoriza',
+     {'memoria_guardar', 'memoria_relacionar', 'memoria_consultar', 'memoria_esquecer', 'conhecimento_guardar', 'conhecimento_procurar', 'conhecimento_ler', 'conhecimento_apagar'}),
+    ('subagentes e skills', r'subagente|delega|\bskills?\b|agentes', {'skills_listar', 'skill_carregar', 'agente_delegar', 'agentes_tarefas', 'agente_resultado'}),
+    ('instalar ferramentas', r'instal|ferramenta|github', {'ferramenta_instalar'}),
+]
+
+
+def slim_tools(tools, text='', used=()):
+    """Tira da lista os grupos de ferramentas de que o pedido não fala. Devolve (ferramentas, rótulos dos grupos tirados).
+
+    ``text``: os pedidos recentes do utilizador; ``used``: nomes de ferramentas já chamadas nesta conversa (ficam sempre).
+    As ferramentas que não pertencem a nenhum grupo (núcleo, MCP, ferramentas da pasta) nunca saem."""
+    import re
+    text = str(text or '').lower()
+    used = set(used or ())
+    drop, hidden = set(), []
+    for label, pattern, names in _SLIM_GROUPS:
+        present = {t['function']['name'] for t in tools or []} & names
+        if not present or present & used or re.search(pattern, text):
+            continue
+        drop |= present
+        hidden.append(label)
+    return [t for t in tools or [] if t['function']['name'] not in drop], hidden
 
 
 # Ferramentas de média e ferramentas base do modo agente (vieram de api.py).

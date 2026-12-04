@@ -44,6 +44,7 @@ Funções sem estado: `api_helpers.py` e `chat_messages.py`. Os métodos públic
 
 from __future__ import annotations
 
+import collections
 import json
 import shutil
 import sys
@@ -111,6 +112,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         self._window = None  # definido por app.py
         self._approvals = {}  # req_id -> {"event": Event, "decision": str|None}
         self._approved_categories = set()  # allowlist por sessão (modo "writes")
+        self._live_agent_ctxs = collections.deque(maxlen=32)  # contextos dos pedidos a decorrer (conversa e subagentes)
         self._cancel_chat = threading.Event()
         self._lsp=LanguageServers()
         self._code_reads={}
@@ -325,9 +327,35 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             config.save_config(cfg)
             # Mudar definições limpa a allowlist da sessão.
             self._approved_categories.clear()
+            self._apply_agent_settings_live(cfg, ag)
             return self.get_state()
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))
+
+    def _apply_agent_settings_live(self, cfg: dict, ag: dict) -> None:
+        """Aplica já o modo novo aos pedidos que estão a decorrer (pedido do user, 03/12/2026: ao passar para «correr tudo
+        sem perguntar» com o agente a trabalhar, a regra «deve entrar imediatamente em funcionamento»). Cada pedido guarda
+        uma cópia das definições ao começar; aqui atualizam-se essas cópias e, se o modo novo for «auto», respondem-se os
+        cartões de aprovação que estavam à espera. Os «perigoso» e os das ferramentas MCP/de pasta (sempre perguntados,
+        por definição própria) continuam à espera do utilizador."""
+        try:
+            fresh = self._agent_context(cfg)
+        except Exception:  # noqa: BLE001
+            fresh = {}
+        for ctx in list(self._live_agent_ctxs):
+            ctx["confirm_dangerous"] = ag["confirm_dangerous"]
+            if "_project" in ctx:  # pedido da conversa: o âmbito também muda (a pasta-base acompanha-o)
+                ctx["approval"] = ag["approval"]
+                if fresh.get("on") and ctx.get("on"):
+                    ctx["scope"], ctx["base"] = fresh["scope"], fresh["base"]
+            elif ctx.get("profile") == "build":  # subagente que escreve: fica na sua área isolada, só muda a aprovação
+                ctx["approval"] = ag["approval"]
+        if ag["approval"] == "auto":
+            for rec in list(self._approvals.values()):
+                category = rec.get("category", "dangerous")
+                if category != "dangerous" and not category.startswith(("mcp:", "folder:")):
+                    rec["decision"] = "allow"
+                    rec["event"].set()
 
     # ------------------------------------------------------------------ #
     # Aprovação (chamada pelo frontend)
@@ -381,7 +409,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             return "deny"  # sem UI não há como confirmar -> recusa (seguro)
         req_id = uuid.uuid4().hex
         event = threading.Event()
-        self._approvals[req_id] = {"event": event, "decision": None}
+        self._approvals[req_id] = {"event": event, "decision": None, "category": category}
         payload = json.dumps(
             {"id": req_id, "category": category, "summary": summary, "detail": detail},
             ensure_ascii=False,

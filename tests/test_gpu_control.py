@@ -176,6 +176,7 @@ class GpuControlTests(unittest.TestCase):
             self.assertEqual(r["a_carregar"]["nome"], "x")
             self.assertTrue(get.call_args.args[0].endswith("/status"))
             self.assertIsNone(r["uso"], "porteiro antigo (sem «uso»): a interface esconde o indicador")
+            self.assertEqual(r["modelo"], "", "sem modelo de conversa escolhido na rig: vem vazio")
         # «uso» (rig livre / em uso) passa tal como o porteiro o manda; um valor estranho não passa
         uso = dict(a_gerar=1, meus=0, ultimo_ha=3, quem=[dict(nome="Rui", modelo="m", segundos=4)])
         with patch("rig.find", return_value=prov), patch("config.load_config", return_value={}), \
@@ -184,6 +185,106 @@ class GpuControlTests(unittest.TestCase):
         with patch("rig.find", return_value=prov), patch("config.load_config", return_value={}), \
                 patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, uso="x"))):
             self.assertIsNone(api.rig_load_status()["uso"])
+
+    def test_load_status_reports_selected_rig_model(self):
+        # Em modo rig, «modelo» diz qual o modelo de conversa escolhido (para a interface poder
+        # mostrar «carregado na rig» quando ele já está em «carregados»).
+        import requests
+        api = make()
+        prov = dict(id="rig", enabled=True, api_key="k", base_url="http://192.168.0.10:8080")
+        cfg = dict(chat=dict(provider_id="rig", model_id="m1"))
+        with patch("rig.find", return_value=prov), patch("config.load_config", return_value=cfg), \
+                patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, carregados=["m1"]))) as get:
+            r = api.rig_load_status()
+        self.assertEqual(get.call_args.kwargs["params"], {"manter": "m1"}, "a app aberta diz à rig que ainda quer este modelo")
+        self.assertEqual(r["modelo"], "m1")
+        self.assertEqual(r["carregados"], ["m1"])
+
+
+class RigPreloadTests(unittest.TestCase):
+    """rig_preload: pede ao porteiro para carregar já o modelo escolhido, sem esperar pela 1.ª pergunta."""
+
+    PROV = dict(id="rig", enabled=True, api_key="k", base_url="http://192.168.0.10:8080/v1",
+                models=[dict(id="m1", base_url="http://192.168.0.10:8080/v1")])
+    CFG = dict(chat=dict(provider_id="rig", model_id="m1"))
+
+    class _RunNow:  # corre o alvo da thread na hora, para o teste poder observar o POST
+        def __init__(self, target=None, daemon=None, **k):
+            self.target = target
+
+        def start(self):
+            if self.target:
+                self.target()
+
+    def test_warms_when_model_not_loaded(self):
+        import requests
+        api = make()
+        with patch("rig.find", return_value=self.PROV), patch("config.load_config", return_value=self.CFG), \
+                patch("threading.Thread", self._RunNow), \
+                patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, carregados=[]))), \
+                patch.object(requests, "post", return_value=Reply(200, {})) as post:
+            r = api.rig_preload()
+        self.assertTrue(r["preloading"])
+        self.assertEqual(r["modelo"], "m1")
+        self.assertTrue(post.call_args.args[0].endswith("/v1/chat/completions"))
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "m1")
+        self.assertEqual(post.call_args.kwargs["json"]["max_tokens"], 1)
+        self.assertEqual(post.call_args.kwargs["headers"], {"Authorization": "Bearer k"})
+
+    def test_skips_when_already_loaded(self):
+        import requests
+        api = make()
+        with patch("rig.find", return_value=self.PROV), patch("config.load_config", return_value=self.CFG), \
+                patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, carregados=["m1"]))), \
+                patch.object(requests, "post") as post:
+            r = api.rig_preload()
+        self.assertFalse(r["preloading"])
+        self.assertTrue(r["carregado"])
+        post.assert_not_called()
+
+    def test_skips_when_another_load_is_running(self):
+        import requests
+        api = make()
+        loading = dict(a_carregar=dict(nome="m2", segundos=3, estimativa=100), carregados=[])
+        with patch("rig.find", return_value=self.PROV), patch("config.load_config", return_value=self.CFG), \
+                patch.object(requests, "get", return_value=Reply(200, loading)), \
+                patch.object(requests, "post") as post:
+            self.assertFalse(api.rig_preload()["preloading"])
+        post.assert_not_called()
+
+    def test_startup_adopts_the_model_the_rig_has_loaded(self):
+        """Pedido do user (03/12/2026): ao abrir, a app trabalha com o modelo que a rig TEM carregado; só carrega outro
+        quando ele muda no seletor."""
+        import requests
+        prov = dict(self.PROV, models=[dict(id="m1", base_url="http://192.168.0.10:8080/v1"), dict(id="m2", base_url="http://192.168.0.10:8080/v1")])
+        cfg = dict(chat=dict(provider_id="rig", model_id="m1"))
+        api = make()
+        with patch("rig.find", return_value=prov), patch("config.load_config", return_value=cfg), patch("config.save_config") as save, \
+                patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, carregados=["estranho", "m2"]))), \
+                patch.object(requests, "post") as post:
+            r = api.rig_preload()
+        self.assertTrue(r["adotado"])
+        self.assertEqual((r["modelo"], r["carregado"], r["preloading"]), ("m2", True, False))
+        self.assertEqual(save.call_args.args[0]["chat"], dict(provider_id="rig", model_id="m2"), "o seletor passa para o modelo carregado")
+        post.assert_not_called()
+
+    def test_choosing_a_model_in_the_selector_loads_it_even_with_another_loaded(self):
+        import requests
+        prov = dict(self.PROV, models=[dict(id="m1", base_url="http://192.168.0.10:8080/v1"), dict(id="m2", base_url="http://192.168.0.10:8080/v1")])
+        api = make()
+        with patch("rig.find", return_value=prov), patch("config.load_config", return_value=dict(self.CFG)), patch("config.save_config") as save, \
+                patch("threading.Thread", self._RunNow), \
+                patch.object(requests, "get", return_value=Reply(200, dict(a_carregar=None, carregados=["m2"]))), \
+                patch.object(requests, "post", return_value=Reply(200, {})) as post:
+            r = api.rig_preload("m1")
+        self.assertTrue(r["preloading"])
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "m1")
+        save.assert_not_called()
+
+    def test_skips_in_online_mode(self):
+        api = make()
+        with patch("rig.find", return_value=dict(enabled=False)), patch("config.load_config", return_value={}):
+            self.assertFalse(api.rig_preload()["preloading"])
 
 
 if __name__ == "__main__":

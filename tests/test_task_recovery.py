@@ -32,6 +32,17 @@ class JournalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             j=Journal(location(tmp,'e'*32));j.create('e'*32,'start',tmp);a=j.begin(dict(name='processo_iniciar',arguments={'comando':'work'}),True);key='f'*32;j.returned(a,json.dumps({'id':key,'state':'starting'}));folder=Path(tmp)/'command-jobs'/key;folder.mkdir(parents=True);(folder/'job.json').write_text(json.dumps(dict(id=key,state='running',owner_pid=2147483000,pid=None)))
             j.finish('interrupted');j.reconcile(tmp);self.assertEqual(j.unknown()[0]['job_id'],key)
+    def test_journal_never_stops_a_long_request_and_keeps_what_recovery_needs(self):
+        """Visto a 03/12/2026: um pedido longo morria com «Limite de 240 ações no diário atingido»."""
+        with tempfile.TemporaryDirectory() as tmp:
+            j=Journal(location(tmp,'9'*32));j.create('9'*32,'trabalho longo',tmp)
+            doubt=j.begin(dict(name='executar_comando',arguments={'comando':'sem resposta'}),True)
+            for n in range(300):j.returned(j.begin(dict(name='ler_ficheiro',arguments={'caminho':str(n)}),False),'ok')
+            data=j.load();self.assertEqual(len(data['actions']),240);self.assertEqual(j.describe()['action_count'],301)
+            self.assertEqual([a['id'] for a in j.unknown()],[doubt],'a ação de resultado incerto nunca sai do diário')
+            self.assertIn('"299"',data['actions'][-1]['arguments_preview'])
+            for _ in range(25):j.finish('error');j.reopen('p','m')
+            self.assertEqual(len(j.load()['attempts']),20,'retomar não tem teto; guardam-se as últimas vinte')
 
 class RecoveryApiTests(unittest.TestCase):
     def test_output_limit_is_resumable_and_does_not_execute_partial_tools_or_completion_hooks(self):
@@ -59,6 +70,36 @@ class RecoveryApiTests(unittest.TestCase):
         self.app._validations.close();self.app._commands.close();self.app._lsp.close();self.app._mcp.close();self.app._folder_tools.close()
         for p in reversed(self.patches):p.stop()
         self.tmp.cleanup()
+    def test_subagent_runs_past_the_old_twelve_cycle_ceiling(self):
+        """Pedido do user (03/12/2026): «tira os limites dos subagentes». Antes paravam aos 12 ciclos («análise incompleta»)."""
+        replies=[tool('ler_ficheiro',dict(caminho='a.txt'),'c%d'%n) for n in range(20)]+[dict(content='Analisado até ao fim.',tool_calls=[])]
+        (self.project/'a.txt').write_text('x',encoding='utf-8')
+        with patch('providers.get_chat_adapter',return_value=lambda *a:replies.pop(0)),patch.object(self.app,'_handle_tool',side_effect=lambda cfg,call,*rest:'resultado '+call['id']):
+            created=self.app.start_agent_task('explore','Analisar.');result=self.app._tasks.wait(self.meta,created['task']['id'],20)
+        self.assertEqual((result['state'],replies),('completed',[]),result.get('result'));self.assertIn('Analisado até ao fim.',result['result'])
+    def test_changing_the_approval_mode_applies_to_the_request_already_running(self):
+        """Pedido do user (03/12/2026): passar para «correr tudo sem perguntar» com o agente a trabalhar «deve entrar
+        imediatamente em funcionamento» — o pedido a decorrer deixa de perguntar e o cartão que estava à espera é respondido."""
+        import threading
+        self.assertTrue(self.app.set_agent_settings(dict(approval='each'))['ok'])
+        ctx=self.app._agent_context(config.load_config());self.app._live_agent_ctxs.append(ctx)
+        child=dict(on=True,scope='project',base=str(self.project),approval='each',profile='build');self.app._live_agent_ctxs.append(child)
+        self.app._window=type('W',(),dict(evaluate_js=lambda self,js:None))()
+        answers={}
+        def ask(name,category):answers[name]=self.app._ask_approval(category,'resumo','detalhe')
+        waiting=[threading.Thread(target=ask,args=item) for item in (('escrita','write'),('perigoso','dangerous'),('mcp','mcp:servidor'))]
+        for thread in waiting:thread.start()
+        for _ in range(200):
+            if len(self.app._approvals)==3:break
+            threading.Event().wait(0.02)
+        self.assertTrue(self.app.set_agent_settings(dict(approval='auto',scope='computer'))['ok'])
+        waiting[0].join(5);self.assertEqual(answers.get('escrita'),'allow','o cartão que estava à espera é respondido pelo modo novo')
+        self.assertEqual((ctx['approval'],ctx['scope'],child['approval'],child['scope']),('auto','computer','auto','project'),'o pedido a decorrer passa ao modo novo; o subagente fica na sua área')
+        self.assertTrue(self.app._approve('write','r','d',ctx))
+        self.assertEqual(sorted(rec['category'] for rec in self.app._approvals.values()),['dangerous','mcp:servidor'],'os perigosos e os MCP continuam a pedir confirmação')
+        for req in list(self.app._approvals):self.app.respond_approval(req,'deny')
+        for thread in waiting:thread.join(5)
+        self.assertEqual((answers['perigoso'],answers['mcp']),('deny','deny'))
     def test_main_chat_resumes_without_executing_same_command_twice(self):
         command="Add-Content -LiteralPath counter.txt -Value X";count=[0]
         def first(*args):

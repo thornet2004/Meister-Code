@@ -41,6 +41,7 @@ class ProvidersApi:
             if slot not in MODEL_SLOTS:
                 return _err(f"Tipo de modelo inválido: {slot}")
             cfg = config.load_config()
+            is_rig_chat = False
             if provider_id and model_id:
                 provider = _find_provider(cfg, provider_id)
                 model = (_find_model(provider, model_id, _slot_type(slot)) or _find_model(provider, model_id)) if provider else None
@@ -53,9 +54,18 @@ class ProvidersApi:
                         f"não {_TYPE_LABEL.get(slot, slot)}."
                     )
                 cfg[slot] = {"provider_id": provider_id, "model_id": model_id}
+                is_rig_chat = slot == "chat" and bool(provider.get("rig"))
             else:
                 cfg[slot] = {}
             config.save_config(cfg)
+            # Escolheu um modelo da rig para a conversa: manda carregá-lo já, para não esperar pela 1.ª pergunta.
+            if is_rig_chat:
+                preload = getattr(self, "rig_preload", None)
+                if preload:
+                    try:
+                        preload(model_id)
+                    except Exception:  # noqa: BLE001
+                        pass
             return self.get_state()
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))

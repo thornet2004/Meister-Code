@@ -9,18 +9,34 @@ instância através de ``self``.
 from __future__ import annotations
 
 import config
+import hashlib
 import json
 import os
 import providers
 import re
+import threading
 from api_helpers import _err, _fmt_exc, _now, _ok, _resolve_agent_model
-from chat_messages import COMPACT_KEEP_MSGS, COMPACT_SUMMARY_CHARS, DEFAULT_CONTEXT_WINDOW, HISTORY_WINDOW_MSGS, _build_model_messages, _estimate_text_tokens, _load_conversation, _memory_system, _message_tokens, _recap_text, _save_conversation, _transcript_for_summary
+from chat_messages import COMPACT_KEEP_MSGS, COMPACT_SUMMARY_CHARS, DEFAULT_CONTEXT_WINDOW, HISTORY_WINDOW_MSGS, _build_model_messages, _compact_keep, _estimate_text_tokens, _load_conversation, _memory_system, _message_tokens, _recap_text, _save_conversation, _transcript_for_summary
 from local_tools import GraphMemory
 from pathlib import Path
 
 import usage_cost
 from code_context import Continuity
 from agent_runtime import list_tasks as _list_agent_tasks
+
+# Compactação com antecedência (ideia vista no OpenCode, pedido do user a 03/12/2026): quando a conversa passa de
+# PRECOMPUTE_FROM % da janela, o resumo começa a ser escrito em segundo plano no fim do pedido; quando a compactação
+# for mesmo precisa (90 % ou janela excedida), o resumo já está pronto e a pessoa não espera por ele.
+# O fio de segundo plano só LÊ a conversa e chama o modelo; quem grava a conversa é sempre o pedido em curso.
+PRECOMPUTE_FROM = 70
+PRECOMPUTE_MAX_TAIL = COMPACT_KEEP_MSGS + 12  # mensagens que podem ficar por inteiro ao lado de um resumo antecipado
+PRECOMPUTE_WAIT = 180  # segundos que a compactação espera por um resumo antecipado ainda a ser escrito
+_PRECOMPUTED = {}
+_PRECOMPUTE_LOCK = threading.Lock()
+
+
+def _digest(messages) -> str:
+    return hashlib.sha256(json.dumps(messages, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 class ContextApi:
@@ -97,7 +113,7 @@ class ContextApi:
             meta_dir, _output = config.resolve_context(cfg)
             conv = _load_conversation(meta_dir)
             agent_ctx = self._agent_context(cfg)
-            tools = self._available_tools(cfg, agent_ctx, connect=False)
+            tools = self._slim_for_model(_resolve_agent_model(cfg,cfg.get('preferences',{}).get('agent_profile','build'))[1], self._available_tools(cfg, agent_ctx, connect=False), conv, agent_ctx)
             self._attach_project_context(agent_ctx,meta_dir,next((m.get('text','') for m in reversed(conv) if m.get('role')=='user'),''))
             messages = _build_model_messages(conv, agent_ctx, tools, include_image_data=False)
             memory = GraphMemory(meta_dir).search()
@@ -205,46 +221,131 @@ class ContextApi:
             return _err(_fmt_exc(exc))
         return self._compact_conversation(meta_dir, cfg, instruction)
 
+    def _summarize_for_compaction(self, cfg, older, instruction: str = ""):
+        """Pede ao modelo de conversa o resumo de ``older``. Devolve (resumo, veio_do_modelo); sem modelo ou com erro, ('', False)."""
+        provider, model = _resolve_agent_model(cfg,cfg.get('preferences',{}).get('agent_profile','build'))
+        if provider is None or model is None:
+            return "", False
+        transcript = _transcript_for_summary(older)
+        if not transcript.strip():
+            return "", False
+        try:
+            adapter = providers.get_chat_adapter(provider.get("kind", ""))
+            prompt = (
+                "Resume o histórico abaixo em português de Portugal, de forma factual e compacta. "
+                "Inclui decisões, factos duradouros, ficheiros/caminhos, resultados de ferramentas "
+                "e tarefas pendentes. Não inventes. Responde apenas com o resumo, até "
+                + str(COMPACT_SUMMARY_CHARS) + " caracteres."
+            )
+            if instruction:
+                prompt += "\nFoco pedido: " + instruction[:500]
+            result = adapter(
+                provider,
+                model,
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": transcript},
+                ],
+                [],
+                {},
+            )
+            summary = (result.get("content") or "").strip()
+            return summary, bool(summary)
+        except Exception:  # noqa: BLE001
+            return "", False
+
+    def _precompute_compaction(self, meta_dir, cfg) -> bool:
+        """Começa a escrever em segundo plano o resumo das mensagens antigas. Devolve True se arrancou um fio novo.
+
+        Um só resumo por ciclo: enquanto o guardado ainda corresponder ao início da conversa, não se escreve outro."""
+        conv = _load_conversation(meta_dir)
+        if len(conv) <= COMPACT_KEEP_MSGS:
+            return False
+        older = conv[:-COMPACT_KEEP_MSGS]
+        key = str(meta_dir)
+        with _PRECOMPUTE_LOCK:
+            entry = _PRECOMPUTED.get(key)
+            if entry and entry["count"] <= len(conv) and entry["digest"] == _digest(conv[:entry["count"]]):
+                return False
+            entry = {"count": len(older), "digest": _digest(older), "summary": "", "thread": None}
+
+            def work():
+                summary, used_model = self._summarize_for_compaction(cfg, older)
+                entry["summary"] = summary[:COMPACT_SUMMARY_CHARS] if used_model else ""
+
+            entry["thread"] = threading.Thread(target=work, name="compactacao-antecipada", daemon=True)
+            _PRECOMPUTED[key] = entry
+            entry["thread"].start()
+        return True
+
+    def _maybe_precompute_compaction(self, meta_dir, cfg) -> bool:
+        """No fim de um pedido: se a conversa já vai a PRECOMPUTE_FROM % da janela, adianta o resumo. Nunca falha o pedido."""
+        try:
+            if not cfg.get("preferences", {}).get("auto_compact"):
+                return False
+            usage = self.get_context_usage()
+            if not usage.get("ok") or usage.get("percent", 0) < PRECOMPUTE_FROM:
+                return False
+            return self._precompute_compaction(meta_dir, cfg)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _take_precomputed(self, meta_dir, conv):
+        """Tira o resumo antecipado desta conversa, se servir: cobre o início exato da conversa e deixa uma cauda curta."""
+        with _PRECOMPUTE_LOCK:
+            entry = _PRECOMPUTED.pop(str(meta_dir), None)
+        if not entry:
+            return None
+        if entry["thread"] is not None:
+            entry["thread"].join(PRECOMPUTE_WAIT)
+            if entry["thread"].is_alive():
+                return None
+        count = entry["count"]
+        if not entry["summary"] or count > len(conv) or len(conv) - count > PRECOMPUTE_MAX_TAIL:
+            return None
+        if entry["digest"] != _digest(conv[:count]):
+            return None
+        return entry
+
+    def _compaction_window(self, cfg) -> int:
+        """Janela (tokens) do modelo que vai responder; 0 quando não se sabe."""
+        try:
+            _provider, model = _resolve_agent_model(cfg, cfg.get('preferences', {}).get('agent_profile', 'build'))
+            return max(0, int(((model or {}).get("defaults") or {}).get("context_window") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _auto_compact(self, meta_dir, cfg) -> bool:
+        """Antes de um pedido: se a conversa guardada já vai a 90 % da janela, compacta-a. Devolve True se compactou."""
+        try:
+            if not cfg.get("preferences", {}).get("auto_compact") or len(_load_conversation(meta_dir)) < 2:
+                return False
+            usage = self.get_context_usage()
+            if not usage.get("ok") or usage.get("percent", 0) < 90:
+                return False
+            return bool(self._compact_conversation(meta_dir, cfg).get("ok"))
+        except Exception:  # noqa: BLE001  (compactar é uma ajuda; nunca impede o pedido)
+            return False
+
     def _compact_conversation(self, meta_dir, cfg, instruction: str = "") -> dict:
         try:
             conv = _load_conversation(meta_dir)
-            if len(conv) <= COMPACT_KEEP_MSGS:
+            keep = _compact_keep(conv, self._compaction_window(cfg))
+            if keep >= len(conv):
                 return _err(
-                    f"A conversa tem apenas {len(conv)} mensagens; são precisas mais de "
-                    f"{COMPACT_KEEP_MSGS} para compactar."
+                    f"A conversa tem apenas {len(conv)} mensagens e cabe na janela do modelo; "
+                    "não há nada para compactar."
                 )
-            older = conv[:-COMPACT_KEEP_MSGS]
-            recent = conv[-COMPACT_KEEP_MSGS:]
-            summary = ""
-            used_model = False
-            provider, model = _resolve_agent_model(cfg,cfg.get('preferences',{}).get('agent_profile','build'))
-            if provider is not None and model is not None:
-                transcript = _transcript_for_summary(older)
-                if transcript.strip():
-                    try:
-                        adapter = providers.get_chat_adapter(provider.get("kind", ""))
-                        prompt = (
-                            "Resume o histórico abaixo em português de Portugal, de forma factual e compacta. "
-                            "Inclui decisões, factos duradouros, ficheiros/caminhos, resultados de ferramentas "
-                            "e tarefas pendentes. Não inventes. Responde apenas com o resumo, até "
-                            + str(COMPACT_SUMMARY_CHARS) + " caracteres."
-                        )
-                        if instruction:
-                            prompt += "\nFoco pedido: " + instruction[:500]
-                        result = adapter(
-                            provider,
-                            model,
-                            [
-                                {"role": "system", "content": prompt},
-                                {"role": "user", "content": transcript},
-                            ],
-                            [],
-                            {},
-                        )
-                        summary = (result.get("content") or "").strip()
-                        used_model = bool(summary)
-                    except Exception:  # noqa: BLE001
-                        summary = ""
+            older = conv[:len(conv) - keep]
+            recent = conv[len(conv) - keep:]
+            # resumo escrito com antecedência em segundo plano (só sem foco pedido): usa-se em vez de voltar a chamar o modelo.
+            # Quando o corte é pelo tamanho (ficam menos mensagens do que o habitual), o resumo antecipado não serve.
+            ready = None if instruction or keep < COMPACT_KEEP_MSGS else self._take_precomputed(meta_dir, conv)
+            if ready:
+                older, recent = conv[:ready["count"]], conv[ready["count"]:]
+                summary, used_model = ready["summary"], True
+            else:
+                summary, used_model = self._summarize_for_compaction(cfg, older, instruction)
             if not summary:
                 summary = _recap_text(older)
                 if not summary:

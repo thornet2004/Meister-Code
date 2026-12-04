@@ -9,6 +9,7 @@ instância através de ``self``.
 from __future__ import annotations
 
 import base64
+import itertools
 import config
 import rig
 import json
@@ -22,7 +23,7 @@ import time
 import uuid
 from agent_runtime import BUILD_CHILD_TOOLS, CHILD_TOOLS, READ_TOOLS
 from api_helpers import _TYPE_LABEL, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
-from chat_messages import COMPACT_KEEP_MSGS, _accepts_images, _build_model_messages, _compact_command, _data_url, _fit_context, _has_images, _load_conversation, _media_command, _memory_system, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
+from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _media_command, _memory_system, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
 from code_context import CodeIndex, Continuity
 from coding_tools import Checkpoints, digest as file_digest
 from command_jobs import listing as list_commands, load as load_command
@@ -31,9 +32,22 @@ import usage_cost
 from knowledge_store import KnowledgeStore
 from local_tools import GraphMemory, git_query, scoped_path, sqlite_run
 from pathlib import Path
+from read_ledger import ReadLedger
 from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, location as recovery_location
-from tool_catalog import AGENT_TOOLS, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool
+from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
+
+# Quantas vezes um pedido se retoma sozinho quando a resposta é cortada por tamanho, antes de parar e pedir «Continuar».
+MAX_AUTO_CONTINUE=8
+# Textos afinados pelos do OpenCode (03/12/2026): «parte em pedaços mais pequenos» evita bater outra vez no mesmo limite.
+CONTINUE_AFTER_LENGTH=('A tua resposta anterior foi cortada por atingir o limite de tamanho (stop reason: length). Não peças desculpa, não resumas '
+                       'o que já fizeste e não te repitas. Continua exatamente de onde ficaste, sem recomeçar o trabalho, e parte o que falta em '
+                       'pedaços mais pequenos (ficheiros e respostas mais curtos, um passo de cada vez); se já tens a informação de que precisas, conclui.')
+# Fim «com classe»: ao bater num limite do pedido, o modelo ainda escreve um ponto de situação em vez de o pedido acabar a seco.
+LIMIT_SUMMARY_PROMPT=('LIMITE DO PEDIDO ATINGIDO: %s As ferramentas ficam desligadas até à próxima mensagem do utilizador. '
+                      'Responde só com texto, sem chamar nenhuma ferramenta, e de forma curta: (1) diz que o limite deste pedido foi atingido; '
+                      '(2) resume o que já ficou feito; (3) lista o que ficou por fazer; (4) recomenda o próximo passo. '
+                      'Não peças desculpa nem repitas o que já escreveste.')
 
 
 class ChatApi:
@@ -66,12 +80,8 @@ class ChatApi:
                 return self.compact_context(compact_instruction)
 
             conv = _load_conversation(meta_dir)
-            if cfg.get("preferences", {}).get("auto_compact") and len(conv) > COMPACT_KEEP_MSGS:
-                usage = self.get_context_usage()
-                if usage.get("ok") and usage.get("percent", 0) >= 90:
-                    compacted = self._compact_conversation(meta_dir, cfg)
-                    if compacted.get("ok"):
-                        conv = _load_conversation(meta_dir)
+            if self._auto_compact(meta_dir, cfg):
+                conv = _load_conversation(meta_dir)
             saved = _save_attachments(attachments, meta_dir)
             user_msg = {
                 "role": "user",
@@ -140,6 +150,26 @@ class ChatApi:
             steps.append(dict(kind='tasks', title='tarefas_definir', body=str(exc), ok=False))
             return json.dumps({'error': str(exc)}, ensure_ascii=False)
 
+    def _slim_for_model(self, model, tools, conv, agent_ctx):
+        """Envio magro para modelos de janela pequena (ver tool_catalog.SLIM_WINDOW): lista das instruções só com nomes e, na
+        janela mais pequena, sem os grupos de ferramentas de que o pedido não fala. Marca o agent_ctx para as instruções."""
+        try:
+            window = int(((model or {}).get('defaults') or {}).get('context_window') or 0)
+        except (TypeError, ValueError):
+            window = 0
+        agent_ctx.pop('_brief_tools', None);agent_ctx.pop('_hidden_tools', None)
+        if not 0 < window <= BRIEF_WINDOW:
+            return tools
+        agent_ctx['_brief_tools'] = True
+        if window > SLIM_WINDOW:
+            return tools
+        recent = conv[-40:]
+        text = '\n'.join(str(m.get('text') or '') for m in [m for m in recent if m.get('role') == 'user'][-6:])
+        used = {str(step.get('title') or '') for m in recent if m.get('role') == 'assistant' for step in (m.get('steps') or [])}
+        tools, hidden = slim_tools(tools, text, used)
+        if hidden:agent_ctx['_hidden_tools'] = hidden
+        return tools
+
     def _run_chat_turn(self, cfg, conv, meta_dir, output_dir, user_text, resume_run=None, resume_instruction=''):
         """Corre o modelo sobre a conversa atual; o último item já é a pergunta."""
         agent_ctx=None;journal=None;turn_state='error';token=str(Path(meta_dir).resolve())
@@ -174,6 +204,7 @@ class ChatApi:
                 return _err(msg)
 
             agent_ctx = self._agent_context(cfg)
+            self._live_agent_ctxs.append(agent_ctx)  # para uma mudança de modo a meio do pedido valer logo (api.set_agent_settings)
             if resume_run:
                 journal=Journal(recovery_location(meta_dir,resume_run,'turn'),provider.get('api_key',''));journal.reconcile(meta_dir);journal.reopen(provider['id'],model['id'])
             else:
@@ -186,7 +217,7 @@ class ChatApi:
             agent_ctx['_checkpoint_meta']=str(meta_dir)
             agent_ctx['_checkpoint_title']=user_text[:160]
             chat_adapter = providers.get_chat_adapter(provider.get("kind", ""))
-            tools = self._available_tools(cfg, agent_ctx)
+            tools = self._slim_for_model(model, self._available_tools(cfg, agent_ctx), conv, agent_ctx)
             # Modelo de «💻 Código»: o da conversa interpreta o pedido e passa-lhe o trabalho de programar, tal como chama os de
             # imagem, vídeo e áudio. Sem um escolhido (ou sendo o mesmo), é o da conversa que programa.
             code_provider, code_model = (None, None) if agent_ctx.get('readonly') else _resolve_model(cfg, 'code')
@@ -202,6 +233,9 @@ class ChatApi:
             voice = bool(agent_ctx.get('voice'))
             self._attach_project_context(agent_ctx,meta_dir,user_text,not voice)
             if voice:agent_ctx.pop('_code_context',None);agent_ctx.pop('_continuity',None)
+            # Memória de leituras (read_ledger.py): o que já foi lido nesta conversa e a conclusão, para o modelo não andar em círculo.
+            ledger = ReadLedger(meta_dir)
+            if not voice:agent_ctx['_seen_files'] = ledger.summary()
             model_messages = _build_model_messages(conv, agent_ctx, tools)
             # um modelo só de texto recusa o pedido inteiro se a conversa levar imagens (por exemplo as geradas antes)
             vision = _accepts_images(provider, model)
@@ -232,7 +266,8 @@ class ChatApi:
             reported_cost = None  # soma do custo devolvido pelo provedor, quando vem
             cancelled = False
             turn_state='completed';last_reply=''
-            validation_report=None;validation_rounds=0;last_validation=None
+            validation_report=None;validation_rounds=0;last_validation=None;auto_continues=0;stall_nudges=0;worked=False;rounds=0;was_cut=False
+            pin = '' if voice else _pinned_request(conv)
             buffer = []
             last_flush = [0.0]
 
@@ -258,8 +293,30 @@ class ChatApi:
             try:
                 # Sem teto fixo de rondas: param o pedido os limites do utilizador (tempo, tokens, chamadas) e a deteção de repetições.
                 # Cada ronda com ferramentas gasta pelo menos uma chamada, por isso este número nunca chega antes do limite de chamadas.
-                for _ in range(limits.settings['tool_calls'] + 8):
-                    if limits.reason():turn_state='limited';parts.append('['+limits.reason()+']');break
+                # Com «chamadas» a 0 (sem limite, o valor por omissão) o ciclo só acaba quando o modelo responde sem ferramentas, num limite ou no Parar.
+                for _ in (range(limits.settings['tool_calls'] + 8) if limits.settings['tool_calls'] else itertools.count()):
+                    if limits.reason():
+                        turn_state='limited';reason=limits.reason()
+                        # Limite de chamadas ou repetições: uma última ronda SEM ferramentas para o modelo deixar o ponto de situação
+                        # (feito / por fazer / próximo passo). Nos limites de tempo, tokens e custo não se gasta mais nada.
+                        if limits.can_summarize() and not self._cancel_chat.is_set():
+                            try:
+                                closing=chat_adapter(provider, model, [*model_messages, dict(role='user',content=LIMIT_SUMMARY_PROMPT % reason)], [], {"_on_delta": on_delta, "_cancel": self._cancel_chat, **rig.reasoning(provider, bool((agent_ctx or {}).get('voice')))})
+                                flush()
+                                text=(closing.get('content') or '').strip()
+                                if text and text != (parts[-1].strip() if parts else ''):
+                                    parts.append(text);last_reply=text
+                                    steps.append(dict(kind='tool', title='limite atingido', body='O pedido atingiu um limite; o modelo deixou o ponto de situação em vez de parar a seco.', ok=True))
+                                closing_usage=closing.get('usage') or {}
+                                limits.add_usage(closing_usage)
+                                for key in usage_totals:
+                                    try:
+                                        usage_totals[key] += int(closing_usage.get(key) or 0)
+                                    except (TypeError, ValueError):
+                                        pass
+                            except Exception:  # noqa: BLE001  (o resumo de fecho é um extra: se falhar, o pedido pára como antes)
+                                pass
+                        parts.append('['+reason+']');break
                     if self._cancel_chat.is_set():
                         cancelled = True
                         break
@@ -268,10 +325,20 @@ class ChatApi:
                     # Um pedido com muitas ferramentas enche a janela a meio (visto a 24/11/2026: 66 514 tokens em 65 536, um executável
                     # descompilado): perto do limite do modelo, os resultados mais antigos deste pedido são encurtados.
                     window = (model.get('defaults') or {}).get('context_window') or 0
-                    trimmed = _fit_context(model_messages, window, tools)
-                    if trimmed:steps.append(dict(kind='tool', title='janela de contexto', body='%d resultado(s) de ferramentas mais antigos foram encurtados para o pedido caber na janela do modelo.' % trimmed, ok=True))
+                    # A conta da app é uma estimativa por caracteres; há modelos em que o servidor conta bem mais (visto a
+                    # 03/12/2026: a app estimava ~15 mil e a rig contou 32 892). Depois de uma recusa fica medida a razão
+                    # real/estimada deste modelo e o corte preventivo passa a contar com ela.
+                    factors = self.__dict__.setdefault('_token_factor', {})
+                    trimmed = _fit_context(model_messages, int(window / factors.get(model.get('id', ''), 1.0)) if window else 0, tools)
+                    if trimmed:was_cut=True;steps.append(dict(kind='tool', title='janela de contexto', body='O contexto foi encurtado (%d bloco(s)) para o pedido caber na janela do modelo.' % trimmed, ok=True))
+                    # Pedido sempre à frente: num trabalho longo (6 ou mais rondas) ou depois de um corte, o pedido em curso vai
+                    # repetido no fim do envio. Não fica guardado em model_messages, por isso não se acumula nem mexe no início do
+                    # pedido (o servidor aproveita o que já processou).
+                    def outgoing():
+                        return [*model_messages, dict(role='user', content=pin)] if pin and (rounds >= 6 or was_cut) else model_messages
+                    estimated = max(1, _context_tokens(outgoing(), tools))
                     try:
-                        res = chat_adapter(provider, model, model_messages, tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
+                        res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
                     except Exception as exc:  # noqa: BLE001
                         # o catálogo não dizia, mas o provedor recusou as imagens: repete uma vez sem elas. Um servidor local sem
                         # leitura de imagens não as recusa — lê-as como texto e o pedido rebenta o contexto (visto a 24/11/2026:
@@ -280,28 +347,74 @@ class ChatApi:
                         refused = 'image input' in str(exc).lower() or (has_images and ('exceed_context_size' in str(exc) or 'exceeds the available context size' in str(exc)))
                         overflow = re.search(r'exceeds the available context size \((\d+)', str(exc)) if not has_images else None
                         if overflow:
-                            # o servidor diz qual é a janela verdadeira: corta-se a sério (metade) e repete-se
+                            # o servidor diz a janela verdadeira e quantos tokens contou: mede-se quanto a estimativa da app
+                            # fica abaixo da conta dele (razão, entre 1 e 4) e corta-se até o pedido REAL ficar em ~60 % da janela
                             real = int(overflow.group(1))
-                            trimmed = _fit_context(model_messages, real, tools, share=0.5, keep_recent=1)
-                            if trimmed:
-                                steps.append(dict(kind='tool', title='janela de contexto', body='O modelo recusou o pedido por exceder a janela; %d resultado(s) de ferramentas foram encurtados e o pedido foi repetido.' % trimmed, ok=True))
+                            asked = re.search(r'request \((\d+) tokens?\)', str(exc))
+                            estimate = max(1, _context_tokens(model_messages, tools))
+                            factor = max(factors.get(model.get('id', ''), 1.0), min(4.0, max(1.0, (int(asked.group(1)) if asked else estimate) / estimate)))
+                            factors[model.get('id', '')] = factor
+                            target = max(1, int(real * 0.6 / factor))
+                            trimmed = _fit_context(model_messages, target, tools, share=1.0, keep_recent=1)
+                            if trimmed and _context_tokens(model_messages, tools) <= target:
+                                # cortámos (resultados de ferramentas e/ou o contexto do projeto injetado) e já cabe: repete
+                                steps.append(dict(kind='tool', title='janela de contexto', body='O modelo recusou o pedido por exceder a janela; o contexto foi encurtado e o pedido foi repetido.', ok=True))
                             else:
-                                # o inchaço não é de ferramentas, é a própria conversa: resume o histórico e reconstrói, para o trabalho NÃO parar
+                                # ou não havia nada para cortar, ou cortámos e ainda não cabe: resume o histórico e reconstrói,
+                                # para o trabalho NÃO parar. Sem nada para resumir (ex.: 1.ª pergunta), diz-se com clareza.
                                 compacted = self._compact_conversation(meta_dir, cfg)
-                                if not compacted.get('ok'):raise
-                                conv[:] = _load_conversation(meta_dir)
-                                model_messages = _build_model_messages(conv, agent_ctx, tools)
-                                _fit_context(model_messages, real, tools, share=0.5, keep_recent=1)
-                                steps.append(dict(kind='tool', title='janela de contexto', body='O pedido excedia a janela do modelo; a conversa foi compactada automaticamente e o pedido repetido.', ok=True))
+                                if not compacted.get('ok'):
+                                    if trimmed:  # cortámos algo (o contexto injetado); vale a pena repetir já mais pequeno
+                                        steps.append(dict(kind='tool', title='janela de contexto', body='O modelo recusou o pedido por exceder a janela; o contexto do projeto foi largado e o pedido foi repetido.', ok=True))
+                                    else:
+                                        raise providers.ProviderError(
+                                            'O modelo escolhido só tem janela de contexto para %d tokens e este pedido não cabe, '
+                                            'mesmo depois de encurtado. Escolhe um modelo com janela maior, encurta a pergunta, '
+                                            'ou desliga ferramentas/contexto que não precises.' % real)
+                                else:
+                                    conv[:] = _load_conversation(meta_dir)
+                                    model_messages = _build_model_messages(conv, agent_ctx, tools)
+                                    _fit_context(model_messages, target, tools, share=1.0, keep_recent=1)
+                                    steps.append(dict(kind='tool', title='janela de contexto', body='O pedido excedia a janela do modelo; a conversa foi compactada automaticamente e o pedido repetido.', ok=True))
                         elif not vision or not refused:raise
                         else:vision = False;model_messages = _without_images(model_messages)
-                        res = chat_adapter(provider, model, model_messages, tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
+                        # A repetição pode voltar a não caber (visto a 03/12/2026: 34 037 e logo 33 454 tokens em 32 768, e o
+                        # erro do servidor ia cru para a conversa): mede-se outra vez e corta-se mais, até caber.
+                        for again in range(4):
+                            try:
+                                was_cut = True
+                                res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
+                                break
+                            except Exception as exc2:  # noqa: BLE001
+                                over = re.search(r'request \((\d+) tokens?\) exceeds the available context size \((\d+)', str(exc2))
+                                if not over:raise
+                                full = providers.ProviderError('O modelo escolhido só tem janela de contexto para %s tokens e este pedido não cabe, mesmo depois de encurtado. '
+                                                               'Escolhe um modelo com janela maior ou começa uma conversa nova.' % over.group(2))
+                                if again == 3:raise full from exc2
+                                estimate = max(1, _context_tokens(model_messages, tools))
+                                factor = max(factors.get(model.get('id', ''), 1.0), min(4.0, max(1.0, int(over.group(1)) / estimate)))
+                                factors[model.get('id', '')] = factor
+                                if not _fit_context(model_messages, max(1, int(int(over.group(2)) * (0.5 - 0.1 * again) / factor)), tools, share=1.0, keep_recent=1):raise full from exc2
+                                steps.append(dict(kind='tool', title='janela de contexto', body='O pedido ainda excedia a janela do modelo; o contexto foi encurtado mais e o pedido repetido.', ok=True))
+                        estimated = 0
                     flush()
                     last_reply = res.get("content") or ''
-                    if res.get("content"):
+                    ledger.conclude(last_reply)
+                    # Não repetir na conversa a mesma frase ronda após ronda (modelos locais entram a narrar o mesmo —
+                    # «Agora vou verificar...» dezenas de vezes; pedido do user, 03/12/2026). O trabalho segue; só não se duplica o texto.
+                    if res.get("content") and res["content"].strip() != (parts[-1].strip() if parts else ''):
                         parts.append(res["content"])
                     usage = res.get("usage") or {}
                     limits.add_usage(usage)
+                    # A conta verdadeira do servidor fica medida em cada ronda (não só depois de uma recusa): sem isto o corte
+                    # preventivo fiava-se na estimativa, o pedido entrava com a janela quase cheia e a resposta era cortada a
+                    # meio por falta de espaço («length», visto a 03/12/2026: 31 930 tokens de pedido em 32 768).
+                    try:
+                        asked_tokens = int(usage.get('prompt_tokens') or 0)
+                    except (TypeError, ValueError):
+                        asked_tokens = 0
+                    if estimated and asked_tokens > estimated:
+                        factors[model.get('id', '')] = max(factors.get(model.get('id', ''), 1.0), min(4.0, asked_tokens / estimated))
                     spent = usage_cost.reported(usage)
                     if spent is not None:
                         reported_cost = (reported_cost or 0) + spent
@@ -316,9 +429,46 @@ class ChatApi:
                         break
                     interruption=providers.interruption(res)
                     if interruption:
+                        # Resposta cortada por tamanho (finish_reason «length»/«max_tokens»): em vez de parar e obrigar o user a
+                        # carregar em «Continuar» (e aí perder o detalhe do turno), continua sozinho de onde ficou, com o contexto
+                        # todo ainda em memória. Pedido do user, 03/12/2026. Teto para não andar em ciclo.
+                        if interruption['state']=='limited' and interruption['reason'] in ('length','max_tokens','max_output_tokens') and auto_continues<MAX_AUTO_CONTINUE:
+                            auto_continues+=1
+                            model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
+                            model_messages.append(dict(role='user',content=CONTINUE_AFTER_LENGTH))
+                            steps.append(dict(kind='tool', title='resposta cortada', body='A resposta foi cortada no limite de tamanho; o pedido continuou automaticamente de onde ficou (%d/%d).' % (auto_continues,MAX_AUTO_CONTINUE), ok=True))
+                            continue
                         turn_state=interruption['state'];parts.append('['+interruption['message']+']');break
                     tool_calls = res.get("tool_calls") or []
                     if not tool_calls:
+                        # O modelo acabou a ronda sem chamar ferramentas. Dois casos vistos a 04/12/2026 com um modelo local, em que
+                        # o agente «parou e não continuou»: (1) a resposta é uma cópia dos registos de ferramentas de turnos
+                        # antigos («[ok] janela de contexto: …») em vez de trabalho; (2) pára a meio com a lista de tarefas por
+                        # concluir. Em ambos é avisado e o pedido segue; ao fim de dois avisos seguidos acaba como antes.
+                        reply = res.get('content') or ''
+                        echoed = bool(re.search(r'(?m)^\[(ok|falhou)\] \S', reply)) or 'Resultados das ferramentas deste turno:' in reply or MIDDLE_NOTE in reply or TRIM_NOTE in reply or PIN_LEAD in reply
+                        pending = []
+                        if worked and agent_ctx.get('on') and not agent_ctx.get('readonly') and not agent_ctx.get('voice'):
+                            try:
+                                pending = [str(t.get('text')) for t in Continuity(meta_dir).load().get('tasks', []) if t.get('state') in ('open', 'doing')]
+                            except Exception:  # noqa: BLE001  (a lista é uma ajuda; se não se lê, o pedido acaba como antes)
+                                pending = []
+                        if stall_nudges < 2 and tools and (echoed or pending):
+                            stall_nudges += 1
+                            if echoed and parts and parts[-1] == res.get('content'):
+                                parts.pop()   # a cópia dos registos não é resposta: não fica na conversa
+                            model_messages.append(dict(role='assistant', content='(resposta sem conteúdo útil)' if echoed else reply))
+                            if echoed:
+                                nudge = ('A tua última resposta copiou registos de ferramentas de turnos anteriores em vez de trabalhar; foi descartada. Nunca escrevas linhas '
+                                         '«[ok] …» ou «[falhou] …»: isso é o registo da app, não é trabalho teu. Continua a tarefa chamando as ferramentas de que precisas.')
+                            else:
+                                nudge = ('Paraste sem chamar ferramentas, mas a lista de tarefas ainda tem por concluir:\n- ' + '\n- '.join(pending[:12])[:2000] +
+                                         '\nContinua já com a próxima, chamando as ferramentas necessárias. Se o trabalho está de facto terminado, marca as tarefas como '
+                                         'concluídas com tarefas_definir; se precisas mesmo de uma resposta do utilizador para avançar, faz só essa pergunta.')
+                            model_messages.append(dict(role='user', content=nudge))
+                            steps.append(dict(kind='tool', title='agente retomado', body=('O modelo respondeu com uma cópia de registos antigos em vez de trabalhar' if echoed else
+                                              'O modelo parou com %d tarefa(s) por concluir' % len(pending)) + '; foi avisado e o pedido continuou (%d/2).' % stall_nudges, ok=True))
+                            continue
                         if not agent_ctx.get('_end_hooks_done'):
                             agent_ctx['_end_hooks_done']=True
                             if not self._project_hooks('task_end','',agent_ctx,meta_dir,steps):
@@ -341,9 +491,13 @@ class ChatApi:
                     model_messages.append(
                         res.get("raw_message") or {"role": "assistant", "content": res.get("content", "")}
                     )
-                    media_before=len(generated)
-                    for tc in tool_calls:
-                        if limits.reason():parts.append('['+limits.reason()+']');break
+                    media_before=len(generated);stall_nudges=0;worked=True;rounds+=1
+                    for position, tc in enumerate(tool_calls):
+                        if limits.reason():
+                            # as chamadas que ficam por executar levam resposta na mesma: sem ela, a ronda de fecho seria recusada pelo provedor
+                            for skipped in tool_calls[position:]:
+                                model_messages.append({"role": "tool", "tool_call_id": skipped.get("id", ""), "content": "Não executada: o limite deste pedido foi atingido."})
+                            break
                         if self._cancel_chat.is_set():
                             cancelled = True
                             break
@@ -358,7 +512,12 @@ class ChatApi:
                             tool_content = 'Já és o modelo de código: faz a tarefa com as ferramentas disponíveis.'
                         else:
                             tool_content = self._handle_tool(cfg, tc, generated, steps, agent_ctx, meta_dir, output_dir)
-                        limits.observe(tc,tool_content)
+                            tool_content, reread = ledger.observe(tc, tool_content)
+                            if reread:steps.append(dict(kind='tool', title='releitura evitada', body='O modelo pediu outra vez um conteúdo que já tinha lido e não mudou; recebeu a conclusão anterior em vez do conteúdo.', ok=True))
+                        nudge=limits.observe(tc,tool_content)
+                        if nudge:  # chamadas repetidas: avisa o modelo e segue, em vez de parar o pedido
+                            tool_content=str(tool_content)+nudge
+                            steps.append(dict(kind='tool', title='repetição detetada', body='O modelo repetiu a mesma chamada sem progresso; foi avisado para mudar de abordagem e o pedido continuou.', ok=True))
                         model_messages.append(
                             {"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_content}
                         )
@@ -435,6 +594,7 @@ class ChatApi:
             _save_conversation(conv, meta_dir)
             journal.progress(assistant_text,steps,usage_totals);journal.finish(turn_state)
             self._touch_conversation(cfg, user_text)
+            self._maybe_precompute_compaction(meta_dir, cfg)  # perto do limite da janela, adianta o resumo em segundo plano
             return _ok()
         except providers.ProviderError as exc:
             turn_state='error'
@@ -494,7 +654,7 @@ class ChatApi:
             provider,model=self._recovery_model(cfg,data,use_current_model)
             if not provider or not model:raise ValueError('Seleciona um modelo de chat.')
             cfg=copy.deepcopy(cfg);profile=data.get('profile','build');cfg['preferences']['agent_profile']=profile;cfg['preferences'].setdefault('agent_models',{})[profile]=dict(provider_id=provider['id'],model_id=model['id'])
-            journal.reconcile(meta);Checkpoints(meta).recover_abandoned()
+            journal.reconcile(meta);Checkpoints(meta).recover_abandoned();self._auto_compact(meta,cfg)
             conv=_load_conversation(meta);text='Retomar o pedido anterior: '+data['prompt']+('\nOrientação adicional: '+instruction if instruction else '')
             original=next((m for m in conv if m.get('role')=='user' and m.get('turn_id')==run_id),{})
             conv.append(dict(role='user',text=text,media=copy.deepcopy(original.get('media') or data.get('input_media',[])),files=copy.deepcopy(original.get('files') or data.get('input_files',[])),created_at=_now(),recovery_of=run_id))

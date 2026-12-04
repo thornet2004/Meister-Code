@@ -31,11 +31,17 @@ def code_fingerprint(root):
     """Validação deixa de ser atual quando qualquer ficheiro coberto muda."""
     import hashlib
     result=hashlib.sha256();budget=64*1024*1024
+    # Um projeto grande não pode matar o pedido (visto a 04/12/2026: um jogo com imagens e sons acima de 8 MiB dava
+    # «ValueError: Projeto excede os limites de tamanho da validação» no fim do trabalho do agente). Os ficheiros grandes,
+    # e tudo o que passar do orçamento de leitura ou dos 10 000 ficheiros, contam pelo tamanho e pela data em vez do conteúdo.
     for n,(p,rel) in enumerate(files(root)):
-        if n>=10000:raise ValueError('Projeto excede 10000 ficheiros cobertos pela validação.')
-        size=p.stat().st_size
-        if size>8*1024*1024 or size>budget:raise ValueError('Projeto excede os limites de tamanho da validação.')
-        content=read(p);budget-=len(content);result.update(rel.encode()+b'\0'+digest(content).encode()+b'\0')
+        try:info=p.stat()
+        except OSError:continue
+        if n>=10000 or info.st_size>8*1024*1024 or info.st_size>budget:
+            result.update(rel.encode()+b'\0'+('%d:%d'%(info.st_size,info.st_mtime_ns)).encode()+b'\0');continue
+        try:content=read(p)
+        except (OSError,ValueError):content=None
+        budget-=len(content or b'');result.update(rel.encode()+b'\0'+digest(content).encode()+b'\0')
     return result.hexdigest()
 def _json(root,name):
     p=Path(root)/name

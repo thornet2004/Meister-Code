@@ -30,9 +30,16 @@ class RoadmapTest(unittest.TestCase):
         guard=ExecutionLimits({'tokens':10});guard.add_usage({'total_tokens':11});self.assertIn('tokens',guard.reason())
         guard=ExecutionLimits({'cost':.5,'input_per_million':1000000});guard.add_usage({'prompt_tokens':1});self.assertIn('Orçamento',guard.reason())
         guard=ExecutionLimits()
-        for _ in range(3):guard.observe({'name':'aplicar_patch','arguments':{'x':1}},'erro')
-        self.assertIn('repetidas',guard.reason())
-        for invalid in [dict(tokens=0),dict(cost=-1),dict(seconds=float('nan'))]:
+        call={'name':'aplicar_patch','arguments':{'x':1}}
+        self.assertEqual([guard.observe(call,'erro') for _ in range(2)],['',''])
+        self.assertIn('Muda de abordagem',guard.observe(call,'erro'));self.assertEqual(guard.reason(),'','à primeira repetição o modelo é avisado e o pedido continua')
+        for _ in range(30):guard.observe(call,'erro')
+        self.assertEqual(guard.reason(),'','a repetição avisa mas NUNCA interrompe o pedido, por mais vezes que se repita')
+        self.assertGreaterEqual(guard.nudges,3,'o modelo é avisado repetidamente enquanto insiste')
+        guard=ExecutionLimits();guard.add_usage({'total_tokens':10**9})
+        for _ in range(500):guard.observe({'name':'ler','arguments':{'n':_}},'ok')
+        self.assertEqual((guard.reason(),validate({})['tool_calls']),('',0),'por omissão não há teto de chamadas, tokens nem tempo: 0 = sem limite')
+        for invalid in [dict(tokens=-1),dict(cost=-1),dict(seconds=float('nan'))]:
             with self.assertRaises(ValueError):validate(invalid)
     def test_git_stage_commit_branch_worktree_and_path_rejection(self):
         with tempfile.TemporaryDirectory() as tmp:

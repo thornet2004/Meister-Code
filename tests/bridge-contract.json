@@ -595,6 +595,14 @@
   "defaults": [],
   "params": []
  },
+ "rig_preload": {
+  "defaults": [
+   "''"
+  ],
+  "params": [
+   "model_id"
+  ]
+ },
  "rig_reboot": {
   "defaults": [],
   "params": []

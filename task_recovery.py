@@ -35,7 +35,7 @@ class Journal:
         with _LOCK:
             data=self.load()
             if data['state'] not in RESUMABLE:raise ValueError('Este trabalho não está disponível para retoma.')
-            if len(data['attempts'])>=20:raise ValueError('Limite de vinte retomas atingido.')
+            data['attempts']=data['attempts'][-19:]   # sem teto de retomas: guardam-se só as últimas vinte
             progress=data.get('progress',{});data['resume_context']=dict(text=progress.get('text','')[-12000:],usage=progress.get('usage',{}))
             data['attempts'].append(dict(attempt=data['attempt'],state=data['state'],progress=data['resume_context'],updated_at=data['updated_at'],provider_id=data['provider_id'],model_id=data['model_id']))
             data.update(state='running',owner_pid=os.getpid(),owner_identity=process_identity(),attempt=data['attempt']+1,provider_id=provider_id,model_id=model_id,progress={},updated_at=time.time());self.save(data);return data
@@ -50,7 +50,17 @@ class Journal:
     def begin(self,call,mutating):
         with _LOCK:
             data=self.load()
-            if len(data['actions'])>=240:raise ValueError('Limite de 240 ações no diário atingido; cria uma nova tarefa com o resumo atual.')
+            # O diário não trava o trabalho (visto a 03/12/2026: um pedido longo morria com «Limite de 240 ações no diário
+            # atingido»): ao passar das 240 saem as mais antigas já com resultado conhecido; as de resultado incerto ficam
+            # sempre, porque são as que a retoma precisa de rever. O total feito continua contado em «action_total».
+            data['action_total']=data.get('action_total',len(data['actions']))+1
+            extra=len(data['actions'])-239
+            if extra>0:
+                kept=[]
+                for a in data['actions']:
+                    if extra>0 and a['state'] not in ('started','uncertain'):extra-=1
+                    else:kept.append(a)
+                data['actions']=kept
             key=uuid.uuid4().hex;data['actions'].append(dict(id=key,call_id=call.get('id',''),name=call.get('name',''),fingerprint=fingerprint(call),arguments_preview=self.clean(json.dumps(call.get('arguments') or {},ensure_ascii=False)[:6000]),mutating=bool(mutating),state='started',attempt=data['attempt'],created_at=time.time()))
             data['updated_at']=time.time();self.save(data);return key
     def returned(self,key,result):self._action(key,state='returned',output_preview=self.clean(str(result)[:6000]),finished_at=time.time())
@@ -122,7 +132,7 @@ class Journal:
         return self.describe()
     def describe(self):
         data=self.load();unknown=self.unknown()
-        return dict(id=data['id'],state=data['state'],attempt=data['attempt'],updated_at=data['updated_at'],workspace=data['workspace'],model_id=data.get('model_id',''),profile=data.get('profile',''),unknown=unknown,action_count=len(data['actions']),progress=data.get('progress',{}),attempts=data['attempts'],actions=data['actions'][-60:])
+        return dict(id=data['id'],state=data['state'],attempt=data['attempt'],updated_at=data['updated_at'],workspace=data['workspace'],model_id=data.get('model_id',''),profile=data.get('profile',''),unknown=unknown,action_count=data.get('action_total',len(data['actions'])),progress=data.get('progress',{}),attempts=data['attempts'],actions=data['actions'][-60:])
     def prompt(self):
         data=self.load();rows=[]
         for a in data['actions'][-50:]:

@@ -256,30 +256,114 @@ class SystemApi:
 
     def rig_load_status(self) -> dict:
         """Estado de carregamento dos modelos da rig (para a barra de progresso). Devolve sempre _ok;
-        `a_carregar` é None quando nada carrega, ou {nome, segundos, estimativa} durante uma carga."""
+        `a_carregar` é None quando nada carrega, ou {nome, segundos, estimativa} durante uma carga.
+        `modelo` é o modelo de conversa escolhido quando se está em modo rig (para a interface poder
+        mostrar «carregado na rig» quando ele já está em `carregados`), ou '' fora do modo rig."""
         try:
             import requests
 
             import rig
-            provider = rig.find(config.load_config()) or {}
+            cfg = config.load_config()
+            provider = rig.find(cfg) or {}
+            chat = cfg.get('chat') or {}
+            modelo = chat.get('model_id', '') if provider.get('id') and chat.get('provider_id') == provider.get('id') else ''
             if not provider.get('enabled'):
-                return _ok(a_carregar=None)
+                return _ok(a_carregar=None, modelo='')
             base = rig.origin(provider.get('base_url', ''))
             if not base:
-                return _ok(a_carregar=None)
+                return _ok(a_carregar=None, modelo=modelo)
             key = (provider.get('api_key') or '').strip()
-            resp = requests.get(base + '/status',
+            # «manter»: enquanto a app está aberta com este modelo escolhido, a rig não o descarrega por estar parado
+            # (o user, 03/12/2026: demorou a responder e o modelo voltou a carregar). Um porteiro antigo ignora-o.
+            resp = requests.get(base + '/status', params={'manter': modelo} if modelo else None,
                                headers={'Authorization': 'Bearer ' + key} if key else {}, timeout=(4, 8))
             if resp.status_code != 200:
-                return _ok(a_carregar=None)
+                return _ok(a_carregar=None, modelo=modelo)
             data = resp.json()
             # «uso»: quantos pedidos a rig está a gerar e quantos são desta chave; quem e em que modelo só vem a chaves admin
             # (é o porteiro que decide). Um porteiro antigo não o envia: fica None e a interface esconde o indicador.
             uso = data.get('uso')
             return _ok(a_carregar=data.get('a_carregar'), carregados=data.get('carregados') or [],
-                       uso=uso if isinstance(uso, dict) else None)
+                       uso=uso if isinstance(uso, dict) else None, modelo=modelo)
         except Exception:
-            return _ok(a_carregar=None)
+            return _ok(a_carregar=None, modelo='')
+
+    def rig_preload(self, model_id: str = '') -> dict:
+        """Pede à rig que comece já a carregar o modelo escolhido, em vez de esperar pela primeira pergunta.
+
+        O porteiro (modo troca) só carrega um modelo quando lhe chega o primeiro pedido de geração; por isso a
+        barra «a carregar» aparecia à primeira pergunta. Aqui dispara-se um pedido mínimo em segundo plano, sem
+        esperar pela carga. Não faz nada se o modelo já está carregado, se já há uma carga a decorrer, ou quando
+        a rig serve um modelo por porta (sem porteiro: o modelo já corre). Devolve sempre _ok."""
+        try:
+            import threading
+
+            import requests
+
+            import rig
+            cfg = config.load_config()
+            provider = rig.find(cfg) or {}
+            if not provider.get('enabled'):
+                return _ok(preloading=False)
+            models = provider.get('models') or []
+            chat = cfg.get('chat') or {}
+            wanted = (model_id or '').strip()
+            if not wanted and chat.get('provider_id') == provider.get('id'):
+                wanted = chat.get('model_id') or ''
+            model = next((m for m in models if m.get('id') == wanted), None) or (models[0] if models else None)
+            if not model:
+                return _ok(preloading=False)
+            name = model.get('id')
+            base = (model.get('base_url') or '').rstrip('/')
+            try:
+                origin = rig.origin(provider.get('base_url', ''))
+            except rig.RigError:
+                origin = ''
+            if not base or not origin:
+                return _ok(preloading=False)
+            key = (provider.get('api_key') or '').strip()
+            headers = {'Authorization': 'Bearer ' + key} if key else {}
+            # Só o porteiro carrega a pedido; sem /status (um servidor por porta) o modelo já está a correr.
+            try:
+                resp = requests.get(origin + '/status', headers=headers, timeout=(4, 8))
+                data = resp.json() if resp.status_code == 200 else None
+            except (requests.RequestException, ValueError):
+                data = None
+            if not isinstance(data, dict):
+                return _ok(preloading=False)
+            loaded = [n for n in (data.get('carregados') or []) if isinstance(n, str)]
+            if name in loaded:
+                return _ok(preloading=False, carregado=True, modelo=name)
+            # Ao arrancar (sem model_id), manda o que a rig TEM carregado, não o que ficou guardado no seletor (pedido do user,
+            # 03/12/2026: «ele tem de verificar na rig o modelo carregado e trabalhar com ele; se eu mudar no seletor é que
+            # vai carregar outro»). A rig descarrega os modelos parados e repõe os «quentes»; forçar o guardado obrigava a
+            # uma carga de minutos à 1.ª pergunta. Adota-se o último usado, senão o carregado mais recente, senão o que
+            # já está a carregar — desde que seja um dos modelos que esta chave alcança.
+            if not (model_id or '').strip() and chat.get('provider_id') == provider.get('id'):
+                known = {m.get('id') for m in models}
+                uso = data.get('uso') if isinstance(data.get('uso'), dict) else {}
+                last = (uso.get('ultimo') or {}).get('modelo') if isinstance(uso.get('ultimo'), dict) else None
+                loading = data['a_carregar'].get('nome') if isinstance(data.get('a_carregar'), dict) else None
+                options = [n for n in ([last] if last in loaded else []) + loaded[::-1] + ([loading] if loading else []) if n in known]
+                if options:
+                    cfg['chat'] = {'provider_id': provider['id'], 'model_id': options[0]}
+                    config.save_config(cfg)
+                    return _ok(preloading=False, carregado=options[0] in loaded, modelo=options[0], adotado=True)
+            if data.get('a_carregar'):  # já está a carregar algum modelo: não empurra outro
+                return _ok(preloading=False, modelo=name)
+
+            def warm():
+                try:
+                    requests.post(base + '/chat/completions', headers=headers,
+                                  json=dict(model=name, messages=[dict(role='user', content='oi')], max_tokens=1, stream=False),
+                                  timeout=(4, 240))
+                except requests.RequestException:
+                    pass  # a carga arranca na mesma; a resposta mínima não interessa
+
+            threading.Thread(target=warm, daemon=True).start()
+            return _ok(preloading=True, modelo=name)
+        except Exception:
+            return _ok(preloading=False)
 
     def browser_layout(self, rect: dict) -> dict:
         try:

@@ -40,6 +40,40 @@ from api_helpers import (
 from chat_messages import _load_conversation, _save_conversation
 
 
+def _seed_project_brain(folder: Path, name: str) -> None:
+    """Escreve um progresso.md inicial (o «cérebro») ao criar o projeto, se ainda não existir.
+
+    O user quer o cérebro logo à criação, como no projeto das apostas (pedido de 03/12/2026);
+    antes só nascia quando o agente decidisse criá-lo. Nunca sobrepõe um ficheiro já existente.
+    """
+    brain = folder / 'progresso.md'
+    if brain.exists():
+        return
+    today = datetime.now().strftime('%d/%m/%Y')
+    text = (
+        f"# {name} — progresso\n\n"
+        f"Atualizado: {today}\n\n"
+        "> Cérebro do projeto: objetivo, estado, pendentes e decisões. O agente mantém-no atualizado a cada\n"
+        "> alteração. Nunca escrever aqui chaves nem palavras-passe. Manter curto (cerca de 100 linhas).\n\n"
+        "## Objetivo\n(por preencher: uma ou duas frases sobre o que se quer conseguir)\n\n"
+        "## Requisitos\n- (restrições, preferências e limites dados pelo utilizador)\n\n"
+        "## Decisões\n- (o que foi decidido e porquê)\n\n"
+        "## Estado do trabalho\n"
+        "### Feito\n- (nada ainda)\n\n"
+        "### A fazer\n- (nada ainda)\n\n"
+        "### Bloqueado\n- (nada)\n\n"
+        "## Próximo passo\n1. (por preencher)\n\n"
+        "## Ficheiros relevantes\n- (caminho: porque importa — no máximo 15, os mais importantes primeiro)\n\n"
+        "## Contexto importante\n- (factos sem os quais não se consegue continuar e que não se descobrem facilmente)\n\n"
+        "## Registo de alterações (mais recente primeiro)\n"
+        f"- {today}: projeto criado.\n"
+    )
+    try:
+        brain.write_text(text, encoding='utf-8')
+    except OSError:
+        pass
+
+
 class WorkspaceApi:
     # ------------------------------------------------------------------ #
     # Projetos (workspaces)
@@ -90,6 +124,7 @@ class WorkspaceApi:
             cfg["active_conversation_id"] = ""  # ativar projeto sai da conversa solta
             config.save_config(cfg)
             config.project_studio_dir(str(folder))  # cria .studio
+            _seed_project_brain(folder, name)  # cérebro (progresso.md) logo ao criar o projeto
             return self.get_state()
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))
