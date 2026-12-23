@@ -1,8 +1,9 @@
 """Ler e alterar ficheiros binários por intervalos (ferramentas `binario_ver` e `binario_alterar`, 0.7.40).
 
 Para reversing no Windows sem depender de xxd/readelf/strings (que a skill «trabalhar-com-binarios» mandava usar e que
-só existem em Linux): cabeçalho e secções (PE e ELF), vista hexadecimal de um intervalo, textos e procura de bytes.
-Nunca se lê o ficheiro inteiro para a conversa. A descompilação fica com a ferramenta REA (Ghidra).
+só existem em Linux): cabeçalho e secções (PE e ELF), vista hexadecimal de um intervalo, textos, procura de bytes e
+desmontagem de um intervalo em assembly (Capstone, 0.7.62). Nunca se lê o ficheiro inteiro para a conversa.
+A descompilação (pseudo-C) fica com a ferramenta REA (Ghidra).
 """
 from __future__ import annotations
 
@@ -201,6 +202,77 @@ def find(path, hex_bytes="", text="", offset=0, limit=50) -> dict:
     rows.sort()
     return dict(total=min(len(rows), limit), ocorrencias=[dict(offset=hex(where), tipo=kind) for where, kind in rows[:limit]],
                 seguinte=hex(rows[limit][0]) if len(rows) > limit else None)
+
+
+# ---- desmontagem (0.7.62): bytes → assembly, sem arrancar o Ghidra (Capstone, Python puro)
+CS_NAMES = {"x86 (32 bits)": ("x86", 32), "x64": ("x64", 64), "ARM": ("arm", 32),
+            "ARM Thumb-2": ("arm", 32), "ARM64": ("arm64", 64), "MIPS": ("mips", 32), "RISC-V": ("riscv", 0)}
+
+
+def _header_arch(path, size) -> dict:
+    """Arquitetura/bits/ordem só pelo cabeçalho, sem ler o ficheiro inteiro (ao contrário de info)."""
+    with open(path, "rb") as handle:
+        head = handle.read(64)
+        handle.seek(0)
+        try:
+            if head.startswith(b"MZ"):
+                return _pe(handle, size)
+            if head.startswith(b"\x7fELF"):
+                return _elf(handle, size)
+        except (struct.error, OSError):
+            pass
+    return {}
+
+
+def disassemble(path, offset=0, length=128, arch="", bits=0, thumb=False, count=64) -> dict:
+    """Desmonta um intervalo em assembly com o Capstone. A arquitetura vem do cabeçalho (PE/ELF) ou de «arch»."""
+    try:
+        import capstone
+    except ImportError:
+        raise ValueError("A desmontagem precisa da biblioteca «capstone» (não está instalada).")
+    path = Path(path)
+    size = path.stat().st_size
+    offset, length = number(offset), max(1, min(MAX_HEX, number(length, 128)))
+    count = max(1, min(400, number(count, 64)))
+    if not 0 <= offset < max(size, 1):
+        raise ValueError("Offset fora do ficheiro (tem %d bytes, 0x%X)." % (size, size))
+    meta = _header_arch(path, size)
+    big = "big" in str(meta.get("ordem", "little"))
+    name = (arch or "").strip().lower()
+    if name in ("thumb", "arm-thumb", "armt"):   # firmware Cortex-M é sempre Thumb, e o .bin cru não tem cabeçalho
+        name, thumb = "arm", True
+    if not name:
+        name, _ = CS_NAMES.get(meta.get("arquitetura", ""), ("", 0))
+        bits = bits or (64 if meta.get("bits") == 64 else 32)
+        thumb = thumb or meta.get("arquitetura") == "ARM Thumb-2"
+        if not name:
+            raise ValueError("Não reconheci a arquitetura pelo cabeçalho; indica «arch»: x86, x64, arm, thumb, arm64, mips ou riscv.")
+    else:
+        bits = bits or (64 if name in ("x64", "arm64") else 32)
+    table = {
+        "x86": (capstone.CS_ARCH_X86, capstone.CS_MODE_64 if bits == 64 else capstone.CS_MODE_32),
+        "x64": (capstone.CS_ARCH_X86, capstone.CS_MODE_64),
+        "arm": (capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB if thumb else capstone.CS_MODE_ARM),
+        "arm64": (capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM),
+        "mips": (capstone.CS_ARCH_MIPS, (capstone.CS_MODE_64 if bits == 64 else capstone.CS_MODE_32) | (capstone.CS_MODE_BIG_ENDIAN if big else capstone.CS_MODE_LITTLE_ENDIAN)),
+        "riscv": (getattr(capstone, "CS_ARCH_RISCV", None), getattr(capstone, "CS_MODE_RISCV64" if bits == 64 else "CS_MODE_RISCV32", 0)),
+    }
+    if name not in table or table[name][0] is None:
+        raise ValueError("Arquitetura não suportada: %r (usa x86, x64, arm, thumb, arm64, mips, riscv)." % name)
+    with open(path, "rb") as handle:
+        handle.seek(offset)
+        data = handle.read(length)
+    md = capstone.Cs(*table[name])
+    rows, last = [], offset
+    for insn in md.disasm(data, offset):   # endereço = offset no ficheiro, não o endereço virtual
+        rows.append(dict(offset=hex(insn.address), bytes=insn.bytes.hex(" ").upper(),
+                         instrucao=("%s %s" % (insn.mnemonic, insn.op_str)).strip()))
+        last = insn.address + insn.size
+        if len(rows) >= count:
+            break
+    return dict(arquitetura=name, bits=bits, offset=hex(offset), total=len(rows), instrucoes=rows,
+                nota="endereço = offset no ficheiro, não o endereço virtual",
+                seguinte=hex(last) if offset < last < size else None)
 
 
 # ---- caderno de análise (0.7.41): o que se descobriu num binário fica guardado no projecto, de uma conversa para a outra

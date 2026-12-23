@@ -278,7 +278,7 @@ class CodeApi:
         return text
 
     def _agent_binary(self, name, args, agent_ctx, steps, meta_dir=None) -> str:
-        """binario_ver (cabeçalho, hex, textos, procurar, notas), binario_alterar (trocar bytes, com cópia do original) e binario_anotar (caderno)."""
+        """binario_ver (cabeçalho, hex, textos, procurar, desmontar, notas), binario_alterar (trocar bytes, com cópia do original) e binario_anotar (caderno)."""
         import binary_tools
         import project_library
         caminho = args.get("caminho", "")
@@ -319,8 +319,10 @@ class CodeApi:
                 result = binary_tools.strings(path, args.get("minimo"), args.get("texto"), args.get("offset"), args.get("limite"))
             elif action == "procurar":
                 result = binary_tools.find(path, args.get("hex"), args.get("texto"), args.get("offset"), args.get("limite"))
+            elif action == "desmontar":
+                result = binary_tools.disassemble(path, args.get("offset"), args.get("tamanho"), args.get("arch"))
             else:
-                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar ou notas.")
+                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar, desmontar ou notas.")
         except (ValueError, OSError) as exc:
             steps.append({"kind": "write" if name == "binario_alterar" else "read", "title": title, "body": str(exc), "ok": False})
             return "Erro em %s: %s" % (name, exc)

@@ -16,6 +16,9 @@ pypdf>=5.0
 # Opcional (recomendado): ao apagar a pasta de um projeto, enviá-la para a
 # Reciclagem. Sem isto, a app mantém os ficheiros e apresenta o erro.
 send2trash>=1.8
+# Desmontagem de binários (ferramenta binario_ver acao=desmontar, 0.7.62). Python puro,
+# com binários prontos para Windows e Linux; a descompilação (pseudo-C) continua no Ghidra (REA).
+capstone>=5.0
 # Opcional: guardar a chave de API no cofre do SO.
 # Descomenta se quiseres usar a opção "keyring" na app.
 # keyring>=24.0
