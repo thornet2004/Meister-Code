@@ -135,6 +135,10 @@ def main() -> int:
     # o instalador das ferramentas só existe depois de o painel ser aberto; fechar a janela pára-o e mata o npm/pip em curso
     window.events.closed += lambda: getattr(api, '_tool_installer', None) and api._tool_installer.close()
     window.events.closed += lambda: getattr(api, '_remote_control', None) and api._remote_control.close()
+    window.events.closed += lambda: getattr(api, '_keep_awake', None) and api._keep_awake.set(False)
+
+    # acesso remoto: só se liga aqui se o utilizador marcou «ligar quando a app abre»
+    api._remote_autostart()
 
     # debug=True abre as devtools do WebView; útil enquanto se desenvolve.
     webview.start(debug=False,icon=str(WEB_DIR/'assets/meistercode.ico'))

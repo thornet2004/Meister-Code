@@ -11,6 +11,8 @@ edge-tts>=7.0
 openai>=1.0
 openpyxl>=3.1
 pandas>=2.0
+# Ler PDF (ferramenta ler_documento). O Word (.docx) lê-se sem dependências.
+pypdf>=5.0
 # Opcional (recomendado): ao apagar a pasta de um projeto, enviá-la para a
 # Reciclagem. Sem isto, a app mantém os ficheiros e apresenta o erro.
 send2trash>=1.8

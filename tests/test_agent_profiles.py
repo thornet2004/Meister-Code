@@ -10,7 +10,7 @@ class ProfileTests(unittest.TestCase):
         self.patches=[patch('config.config_dir',return_value=self.settings),patch('config.application_root',return_value=self.root/'app')]
         for p in self.patches:p.start()
         cfg=config.default_config();cfg.update(storage_layout=2,storage_root=str(self.root/'app'),projects=[dict(id='p',name='Project',path=str(self.project))],active_project_id='p',providers=[dict(id='provider',kind='openrouter',api_key='private-secret',models=[dict(id='model',type='chat')])],chat=dict(provider_id='provider',model_id='model'))
-        cfg['preferences']['agent']=dict(enabled=True,scope='project',approval='auto');config.save_config(cfg);self.app=api.Api()
+        cfg['preferences']['agent']=dict(enabled=True,scope='project',approval='auto',final_review=False);config.save_config(cfg);self.app=api.Api()
     def tearDown(self):
         jobs=list(self.app._tasks.jobs.values());self.app._tasks.close()
         for j in jobs:j['done'].wait(3)

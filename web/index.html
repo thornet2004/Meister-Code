@@ -33,6 +33,7 @@
       <div id="error-box" class="notice error hidden"></div>
 
       <div class="composer">
+        <div id="chat-queue" class="chat-queue hidden" aria-label="Pedidos na fila"></div>
         <div id="attachments" class="attachments"></div>
         <div class="composer-row">
           <button id="btn-attach" class="btn ghost icon" title="Anexar ficheiros">📎</button>
@@ -40,6 +41,7 @@
           <textarea id="composer" rows="1" placeholder="Escreve uma mensagem, arrasta ou cola ficheiros…"></textarea>
           <button id="btn-voice" class="btn ghost icon" title="Ditar por voz" aria-pressed="false">🎤</button>
           <button id="btn-voice-chat" class="btn ghost icon" title="Conversa por voz" aria-label="Conversa por voz" aria-pressed="false">🎧</button>
+          <button id="btn-queue" class="btn ghost send hidden" title="Pôr na fila: enviar quando o modelo acabar (Ctrl+Enter)" aria-label="Pôr na fila">⏭</button>
           <button id="btn-send" class="btn primary send">➤</button>
           <button id="btn-stop" class="btn ghost send hidden" title="Parar a resposta">■</button>
         </div>
@@ -89,7 +91,7 @@
       </section>
     </section>
     <aside id="browser-panel" class="panel browser-panel hidden" aria-label="Browser integrado">
-      <div class="browser-head"><strong id="browser-title">Nova aba</strong><button id="browser-close" class="btn ghost small" aria-label="Fechar browser">✕</button></div>
+      <div class="browser-head"><strong id="browser-title">Nova aba</strong><div id="browser-tabs" class="browser-tabs" role="tablist" aria-label="Abas do browser"></div><button id="browser-tab-new" type="button" class="btn ghost small" title="Nova aba" aria-label="Nova aba">+</button><button id="browser-close" class="btn ghost small" aria-label="Fechar browser">✕</button></div>
       <form id="browser-form" class="browser-nav">
         <button id="browser-back" type="button" class="btn ghost small" title="Voltar" disabled>←</button>
         <button id="browser-forward" type="button" class="btn ghost small" title="Avançar" disabled>→</button>
@@ -164,6 +166,11 @@
       <div class="modal-body">
         <p class="hint">Abre a conversa no browser do telemóvel, na rede de casa ou pela tua VPN (WireGuard). Quem entrar manda no agente, que corre comandos neste PC: liga só quando precisares e não exponhas esta porta à internet. A ligação é HTTP simples; fora de casa, é a VPN que a cifra.</p>
         <p id="remote-status" role="status">Desligado.</p>
+        <label class="remote-auto" title="Fica guardado neste PC. A porta abre logo no arranque da app, sem perguntar: usa só numa rede em que confies."><input id="remote-autostart" type="checkbox" /> Ligar sozinho quando a app abre</label>
+        <label id="remote-startup-row" class="remote-auto hidden" title="Põe a app no arranque do Windows (só para o teu utilizador). Junto com a opção de cima, o acesso remoto volta sozinho depois de o PC reiniciar."><input id="remote-startup" type="checkbox" /> Abrir a app quando o Windows arranca</label>
+        <label class="remote-auto" title="Enquanto o acesso remoto estiver ligado, a app pede ao Windows para não suspender o PC (o ecrã pode apagar). Não impede a suspensão por fechar a tampa. Num portátil a bateria gasta-se mais depressa."><input id="remote-awake" type="checkbox" /> Não deixar o PC suspender enquanto o acesso está ligado</label>
+        <div class="remote-diagnosis"><button id="remote-diagnose" type="button" class="btn ghost small">Verificar ligação</button><span class="hint">O telemóvel não entra? Vê daqui o que pode estar a impedir.</span></div>
+        <ul id="remote-checks" class="remote-checks hidden" aria-live="polite"></ul>
         <div id="remote-details" class="hidden">
           <p class="hint">1. No telemóvel, abre um destes endereços:</p>
           <ul id="remote-urls" class="remote-urls"></ul>
@@ -392,6 +399,26 @@
             <input type="checkbox" id="ag-dangerous" checked />
             <span>Confirmar sempre comandos perigosos (formatar discos, apagar pastas fora do projeto, desligar proteções, descarregar e executar…), mesmo sem confirmação nas outras ações</span>
           </label>
+          <label class="check">
+            <input type="checkbox" id="ag-review" checked />
+            <span>Revisão final: depois de alterar ficheiros, o modelo relê as alterações uma vez antes de dar o trabalho por feito (gasta uma ronda a mais)</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="ag-plan" checked />
+            <span>Planear: ao terceiro ficheiro alterado sem lista de tarefas, o modelo é avisado para escrever o plano antes de continuar</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="ag-look" checked />
+            <span>Ver antes de dar por feito: depois de mexer numa página ou num jogo, o modelo é mandado correr e olhar para o resultado (só com um modelo que leia imagens)</span>
+          </label>
+          <label class="check">
+            <input type="checkbox" id="ag-learn" checked />
+            <span>Aprender com os erros: o modelo guarda lições curtas do que falhou e recebe as que se parecem com o pedido</span>
+          </label>
+          <details id="ag-lessons" class="lessons">
+            <summary>Lições guardadas (<span id="ag-lessons-count">0</span>)</summary>
+            <ul id="ag-lessons-list" class="lessons-list"></ul>
+          </details>
           <p id="ag-warn" class="hint ag-warn hidden">
             ⚠️ Atenção: neste modo o agente pode alterar ficheiros e correr comandos
             fora da pasta do projeto / sem confirmação. Usa com cuidado.
@@ -410,6 +437,14 @@
             <div class="model-slot"><span>🔊 Áudio</span><select id="sel-audio" aria-label="Modelo de áudio" title="Modelo que gera voz e som"></select>
               <select id="sel-voice" class="mp-voice hidden" title="Voz do modelo de áudio" aria-label="Voz"></select></div>
           </div>
+          <div class="model-help" aria-label="Modelo de ajuda">
+            <div class="model-slot"><span>🆘 Ajuda</span><select id="sel-help" aria-label="Modelo de ajuda" title="Modelo a quem o da conversa pede apoio quando fica bloqueado; sem escolha, não pede ajuda a ninguém"></select></div>
+            <div class="model-slot"><span>Como ajuda</span><select id="sel-help-mode" aria-label="Como o modelo de ajuda ajuda" title="Toma conta: o modelo de ajuda fica com o pedido, as ferramentas e os ficheiros até acabar. Só conselho: responde em texto e o modelo da conversa aplica">
+              <option value="takeover">Toma conta do trabalho</option><option value="advice">Só dá conselho (texto)</option></select></div>
+            <div class="model-slot" id="help-limit-slot"><span>Pedidos de ajuda</span><select id="sel-help-limit" aria-label="Pedidos de ajuda por pedido" title="Quantas vezes o modelo da conversa pode pedir ajuda em cada pedido teu; a contagem recomeça a cada mensagem tua">
+              <option value="1">1 por pedido</option><option value="3">3 por pedido</option><option value="6">6 por pedido</option><option value="10">10 por pedido</option><option value="20">20 por pedido</option><option value="50">50 por pedido</option><option value="0">Sem limite</option></select></div>
+          </div>
+          <p class="hint" id="help-hint">O modelo de <b>ajuda</b> é opcional e funciona também com o provedor local ligado. <b>Toma conta do trabalho:</b> quando o modelo da conversa fica bloqueado (pede-o ele, ou a app passa sozinha à segunda repetição sem progresso), o modelo de ajuda fica com a conversa, as ferramentas e os ficheiros do projecto e leva o pedido até ao fim; na mensagem seguinte volta o modelo da conversa. <b>Só dá conselho:</b> responde em texto, as vezes que escolheres em «Pedidos de ajuda», e é o modelo da conversa que aplica. A ajuda gasta créditos do provedor escolhido — a tomar conta do trabalho gasta bastante mais, porque todo o resto do pedido corre nele — e envia-lhe conteúdo do projecto.</p>
           <ul id="model-notes" class="model-notes hidden" aria-label="Especialidade de cada modelo"></ul>
         </section>
 
@@ -547,6 +582,7 @@
   <script src="app-palette.js"></script>
   <script src="app-conversation.js"></script>
   <script src="app-attachments.js"></script>
+  <script src="chat-queue.js"></script>
   <script src="app.js"></script>
   <script src="app-shell.js"></script>
   <script src="tools-inventory.js"></script>
@@ -563,7 +599,10 @@
   <script src="voice-input.js"></script>
   <script src="voice-chat.js"></script>
   <script src="remote-control.js"></script>
+  <script src="chat-scroll.js"></script>
+  <script src="browser-tabs.js"></script>
   <script src="knowledge-panel.js"></script>
+  <script src="library-panel.js"></script>
   <script src="gpu-monitor.js"></script>
   <script src="rig-loading.js"></script>
 </body>

@@ -76,7 +76,7 @@ Binwalk operacional: pacote Ubuntu 2.3.4+dfsg1-5, em Ubuntu-24.04/WSL.
 A app traduz caminhos Windows para WSL sem construir comandos de shell.
 A fonte v3 está incluída, mas não foi compilada; não é apresentada como instalada.
 Extratores adicionais do Binwalk não foram instalados.
-Ghidra 12.1.4 é a versão configurada no REA 6.8.0 com o JDK 21 portátil.
+Ghidra 12.1.4 é a versão configurada no REA 7.2.0 com o JDK 21 portátil.
 
 ## Reposição das dependências
 

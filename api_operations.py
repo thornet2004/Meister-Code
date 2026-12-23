@@ -135,6 +135,12 @@ class OperationsApi:
             if operation!='diff':
                 if self._agent_context(cfg).get('readonly'):raise ValueError('Seleciona Implementar antes de alterar o repositório.')
                 if snapshot_active(workspace):raise ValueError('Aguarda a operação em curso no workspace.')
+            if operation in git_workspace.REMOTE_OPERATIONS:
+                plan=git_workspace.remote_plan(workspace,operation,options if isinstance(options,dict) else {})
+                # Enviar é para fora do PC e não se desfaz: confirma-se sempre, um a um, com o destino e os commits à vista.
+                if operation=='push' and self._ask_approval('publicar',plan['summary']+' — confirmação obrigatória',plan['detail']) not in ('allow','session'):
+                    raise ValueError('Envio cancelado: nada saiu deste PC.')
+                return _ok(result=git_workspace.remote_action(plan,operation))
             return _ok(result=git_workspace.action(workspace,operation,options))
         except Exception as exc:return _err(str(exc))
 

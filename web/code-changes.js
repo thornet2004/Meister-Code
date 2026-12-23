@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const modal=document.querySelector('#code-modal');let selected='',working=false;
+  const modal=document.querySelector('#code-modal');let selected='',working=false,helper='';const opinions=new Map();
   const node=(tag,value,cls='')=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
   function status(value){document.querySelector('#code-status').textContent=value;}
   async function checked(method,...args){const r=await call(method,...args);if(!r.ok)throw new Error(r.error);return r;}
@@ -9,7 +9,7 @@
     btn.onclick=async()=>{if(working)return;working=true;btn.disabled=true;try{await callback();}catch(e){status(e.message);}finally{working=false;btn.disabled=disabled;}};parent.append(btn);
   }
   async function refresh(){
-    const result=await checked('get_code_changes',selected);
+    const result=await checked('get_code_changes',selected);helper=result.help||'';
     document.querySelector('#code-workspace').textContent=result.workspace;
     document.querySelector('#code-lsp-status').textContent=(result.lsp||[]).map(s=>s.name+': '+(s.installed?(s.connected?'ligado':'instalado · inicia quando necessário'):'não instalado')).join(' · ');
     const list=document.querySelector('#code-checkpoints');list.replaceChildren();
@@ -34,7 +34,22 @@
     const redo=cp.state==='undone';
     action(actions,redo?'Refazer alterações':'Desfazer alterações',async()=>{
       await checked('restore_code_checkpoint',cp.id,redo);status(redo?'Alterações reaplicadas.':'Alterações desfeitas; a conversa foi mantida.');await refresh();
-    },cp.state==='active'||conflicts);area.append(actions);
+    },cp.state==='active'||conflicts);
+    // Segunda opinião (0.7.47): só a pedido — envia estas diferenças ao modelo de ajuda, que é de um provedor de fora e gasta créditos.
+    action(actions,helper?'Segunda opinião de '+helper:'Segunda opinião (sem modelo de ajuda)',async()=>{
+      status('A pedir a segunda opinião a '+helper+'… (as diferenças deste pedido são enviadas a esse provedor)');
+      const r=await checked('review_code_checkpoint',cp.id);opinions.set(cp.id,r);status('');opinion(area,cp.id);
+    },!helper||cp.state==='active');
+    area.append(actions);
+    if(!helper)area.append(node('p','Para pedir uma segunda opinião, escolhe um modelo de ajuda em Configurações.','hint'));
+    opinion(area,cp.id);
+  }
+  function opinion(area,id){
+    area.querySelector('.code-opinion')?.remove();const r=opinions.get(id);if(!r)return;
+    const box=node('section','','code-opinion');
+    box.append(node('h4','Segunda opinião · '+r.model),node('pre',r.text,'step-body'));
+    const facts=['Enviado: '+r.sent.join(', ')];if(r.left?.length)facts.push('Ficou de fora: '+r.left.join('; '));if(r.tokens)facts.push(r.tokens+' tokens');
+    box.append(node('p',facts.join(' · ')+'. O modelo só viu as diferenças, não correu nada: é uma opinião.','hint'));area.append(box);
   }
   document.querySelector('#btn-code-changes').onclick=async()=>{selected='';modal.classList.remove('hidden');status('A carregar…');try{await refresh();status('');}catch(e){status(e.message);}};
   document.querySelector('#code-close').onclick=()=>modal.classList.add('hidden');

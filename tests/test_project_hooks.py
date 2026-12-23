@@ -12,7 +12,8 @@ class HooksTests(unittest.TestCase):
     def hook(self,key,event,code,**kw):return dict(id=key,event=event,argv=[sys.executable,'-c',code],**kw)
     def append(self,text):return "from pathlib import Path;p=Path('events.txt');p.write_text((p.read_text() if p.exists() else '')+"+repr(text)+")"
     def chat(self,calls=None):
-        seq=iter([recovery_tests.tool(name,args) for name,args in (calls or [])]+[dict(content='Concluído.',tool_calls=[])])
+        import itertools  # depois das chamadas pedidas responde sempre «Concluído.» (a revisão final pede mais uma ronda)
+        seq=itertools.chain([recovery_tests.tool(name,args) for name,args in (calls or [])],itertools.repeat(dict(content='Concluído.',tool_calls=[])))
         with patch('providers.get_chat_adapter',return_value=lambda *a:next(seq)):return self.app.chat('Testar hooks.')
     def test_activation_change_and_disable(self):
         r=self.activate();self.assertTrue(r['configuration']['active'])

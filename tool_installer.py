@@ -12,6 +12,8 @@ Regras:
 - uma ferramenta que falha não impede as seguintes (exceto as que dependem dela);
 - os passos que executam programas (``run``) são de tipos fixos definidos aqui; o manifesto
   escolhe o tipo e os parâmetros, nunca uma linha de comandos;
+- ``npm-ci`` e ``go-build`` vão buscar pacotes ao registo do npm e ao proxy do Go, mas só as versões e os
+  SHA que estão nos bloqueios que seguem com a app (``package-lock.json``, ``go.sum``);
 - o que o motor não instala sozinho fica dito («pending»), não é ignorado em silêncio.
 
 Linha de comandos (para ensaios; a pasta de destino é sempre indicada):
@@ -49,7 +51,7 @@ MAX_DESCRIPTION = 400
 SUPPORT_FILES = ('ferramenta.json', 'configuracao.json', 'adapter.json', 'LEIA-ME.md')
 ACTIONS = ('extract', 'copy', 'source', 'run')
 FORMATS = ('zip', 'tar', '7zip', 'zst')
-RUN_KINDS = ('sevenzip-setup', 'npm-ci', 'npm-run', 'pip-wheels', 'pip-source', 'msi-extract', 'setup-exe', 'copy-file')
+RUN_KINDS = ('sevenzip-setup', 'npm-ci', 'npm-run', 'pip-wheels', 'pip-source', 'msi-extract', 'setup-exe', 'copy-file', 'go-build')
 CHUNK = 1024 * 1024
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -145,6 +147,9 @@ def validate(manifest: dict) -> None:
                     raise InstallError('Passo de execução sem "check" válido: ' + where)
                 if not all(c.isalnum() or c in '.+-' for c in step.get('scm_version', '')):
                     raise InstallError('Versão inválida: ' + where)
+                if step.get('kind') == 'go-build' and (not step.get('lock_from') or not step.get('to') or not step.get('package')
+                                                       or not all(c.isalnum() or c in '._/-' for c in step['package'])):
+                    raise InstallError('Passo de compilação Go incompleto: ' + where)
                 for field in ('dir', 'from', 'to', 'lock_from', 'installer', 'archive', 'path', 'inner'):
                     if field in step and not _safe_relative(step[field]):
                         raise InstallError('Caminho inválido em "%s": %s' % (field, where))
@@ -874,6 +879,33 @@ class Installer:
             target = folder / step['to']
             self._command([str(folder / step['installer']), '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=' + str(target.resolve())], folder, 1800,
                           'O instalador não terminou bem', env={'__COMPAT_LAYER': 'RunAsInvoker'})
+        elif kind == 'go-build':
+            # O gopls não tem binário oficial: compila-se com o Go da lista de ferramentas. As versões de todos os módulos e o
+            # SHA de cada um vêm do go.mod e do go.sum que seguem com a app (como o bloqueio do npm): o Go recusa o que não bater.
+            go = self.root / 'Go' / 'app' / 'go' / 'bin' / 'go.exe'
+            if not go.is_file():
+                raise InstallError('Falta o Go (ferramenta «Go» da lista).')
+            work = folder / '.go-build'
+            _remove(work)
+            work.mkdir(parents=True)
+            for name in ('go.mod', 'go.sum'):
+                source = app_dir() / step['lock_from'] / name
+                if not source.is_file():
+                    raise InstallError('Falta %s na app (%s).' % (name, step['lock_from']))
+                shutil.copy2(source, work / name)
+            target = folder / step['to']
+            target.parent.mkdir(parents=True, exist_ok=True)
+            env = {'GOROOT': str(go.parent.parent), 'GOPATH': str(work / 'gopath'), 'GOCACHE': str(work / 'cache'), 'GOFLAGS': '-mod=readonly', 'GOTOOLCHAIN': 'local',
+                   'GOTELEMETRY': 'off', 'CGO_ENABLED': '0', 'GOPROXY': 'https://proxy.golang.org', 'GOSUMDB': 'sum.golang.org', 'GOWORK': 'off',
+                   'PATH': str(go.parent) + os.pathsep + os.environ.get('PATH', '')}
+            try:
+                self._command([str(go), 'build', '-trimpath', '-o', str(target), step['package']], work, 1800, 'A compilação falhou', env=env)
+            finally:
+                try:   # os módulos descarregados ficam só de leitura: é o próprio Go que os sabe apagar
+                    self._command([str(go), 'clean', '-modcache'], work, 300, 'Limpeza', env=env)
+                except (InstallError, OSError):
+                    pass
+                _remove(work)
         elif kind == 'copy-file':
             matches = sorted(folder.glob(step['from']))
             if not matches:

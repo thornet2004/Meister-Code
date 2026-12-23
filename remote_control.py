@@ -20,8 +20,11 @@ Segurança (o agente corre comandos neste PC, por isso quem entrar aqui manda ne
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import hmac
+import io
 import json
 import os
 import secrets
@@ -36,6 +39,18 @@ DEFAULT_PORT = 8765
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # sem 0/O nem 1/I
 MAX_BODY = 256 * 1024
 MAX_TEXT = 20000
+# anexos enviados do telemóvel (fotos, ficheiros): só num pedido de conversa de um dispositivo já emparelhado
+MAX_FILES = 4
+MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_FILES_BYTES = 12 * 1024 * 1024
+MAX_UPLOAD_BODY = 17 * 1024 * 1024  # os 12 MiB em base64, mais o texto e a folga do JSON
+# imagens da conversa mostradas no telemóvel: nunca o ficheiro tal como está, sempre uma cópia reduzida feita aqui
+IMAGE_EXTS = ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp')
+MAX_IMAGES_PER_MESSAGE = 8
+MAX_IMAGE_FILE = 40 * 1024 * 1024
+MAX_IMAGE_PIXELS = 50_000_000
+PREVIEW_SIDE = 1600
+PREVIEW_CACHE = 12
 MAX_SESSIONS = 5
 MAX_FAILURES = 5
 LOCK_SECONDS = 60
@@ -105,6 +120,28 @@ def _slim_message(message: dict) -> dict:
                 error=bool(message.get('error')), created_at=message.get('created_at', ''))
 
 
+def preview(path) -> tuple:
+    """Cópia reduzida de uma imagem, como ``(bytes, tipo)``. Recodificada de raiz: sem metadados (EXIF, localização) e,
+    se o ficheiro não for mesmo uma imagem, falha em vez de o deixar sair. Levanta ``ValueError``/``OSError``."""
+    from PIL import Image
+    path = Path(path)
+    if path.suffix.lower() not in IMAGE_EXTS or not path.is_file() or path.stat().st_size > MAX_IMAGE_FILE:
+        raise ValueError('não é uma imagem que se possa mostrar')
+    with Image.open(path) as picture:
+        if picture.width * picture.height > MAX_IMAGE_PIXELS:
+            raise ValueError('imagem demasiado grande')
+        picture.seek(0)  # de um GIF animado segue só o primeiro quadro
+        transparent = picture.mode in ('RGBA', 'LA') or 'transparency' in picture.info
+        frame = picture.convert('RGBA' if transparent else 'RGB')
+    frame.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
+    out = io.BytesIO()
+    if transparent:
+        frame.save(out, 'PNG', optimize=True)
+        return out.getvalue(), 'image/png'
+    frame.save(out, 'JPEG', quality=85)
+    return out.getvalue(), 'image/jpeg'
+
+
 class RemoteControl:
     """Liga e desliga o servidor e faz de ponte, limitada, entre o telemóvel e a ``Api``."""
 
@@ -128,6 +165,9 @@ class RemoteControl:
         self.external = False   # resposta pedida na janela da app
         self.stream = ''        # texto da resposta em curso, para quem se liga a meio
         self.approval = None    # cartão de aprovação pendente
+        self.media_salt = secrets.token_bytes(16)  # os identificadores das imagens não se adivinham a partir do caminho
+        self.media = {}         # identificador -> caminho, só das imagens da conversa que o telemóvel acabou de pedir
+        self.previews = {}      # identificador -> (assinatura do ficheiro, bytes, tipo); poucas, as mais recentes
 
     # ------------------------------------------------------------------ ligar / desligar
     def running(self) -> bool:
@@ -295,7 +335,51 @@ class RemoteControl:
         result = self.api.get_conversation()
         if not result.get('ok'):
             return result
-        return dict(ok=True, messages=[_slim_message(item) for item in (result.get('messages') or [])[-200:] if isinstance(item, dict)])
+        messages, media = [], {}
+        for item in (result.get('messages') or [])[-200:]:
+            if not isinstance(item, dict):
+                continue
+            slim = _slim_message(item)
+            slim['images'] = []
+            for entry in item.get('media') or []:
+                path = entry.get('path') if isinstance(entry, dict) and entry.get('type') == 'image' else None
+                if not isinstance(path, str) or not path or len(slim['images']) >= MAX_IMAGES_PER_MESSAGE:
+                    continue
+                try:
+                    usable = Path(path).suffix.lower() in IMAGE_EXTS and Path(path).is_file()
+                except OSError:
+                    usable = False
+                if usable:
+                    ident = hmac.new(self.media_salt, path.encode('utf-8', 'surrogatepass'), hashlib.sha256).hexdigest()[:32]
+                    media[ident] = path
+                    slim['images'].append(ident)
+            messages.append(slim)
+        with self.lock:
+            self.media = media  # só o que está na conversa mostrada agora; o resto deixa de se poder pedir
+            self.previews = {key: value for key, value in self.previews.items() if key in media}
+        return dict(ok=True, messages=messages)
+
+    def image(self, ident):
+        """Cópia reduzida de uma imagem da conversa atual, ou ``None``. Só serve identificadores entregues por ``conversation``."""
+        with self.lock:
+            path = self.media.get(ident) if isinstance(ident, str) else None
+            cached = self.previews.get(ident)
+        if not path:
+            return None
+        try:
+            stat = os.stat(path)
+            stamp = (stat.st_size, stat.st_mtime_ns)
+            if cached and cached[0] == stamp:
+                return cached[1], cached[2]
+            body, kind = preview(path)
+        except Exception:  # noqa: BLE001  (ficheiro apagado, estragado ou que não é imagem: não sai nada)
+            return None
+        with self.lock:
+            if ident in self.media:
+                self.previews[ident] = (stamp, body, kind)
+                while len(self.previews) > PREVIEW_CACHE:
+                    self.previews.pop(next(iter(self.previews)))
+        return body, kind
 
     def select(self, body: dict) -> dict:
         if self.busy or self.external:
@@ -318,9 +402,36 @@ class RemoteControl:
         self.api._stream_js('window.remoteConversationChanged && window.remoteConversationChanged(true)')
         return dict(ok=True)
 
+    @staticmethod
+    def _files(raw):
+        """Valida os anexos do telemóvel. Devolve ``(lista, erro)``; a lista segue para a app como os anexos da janela."""
+        if raw is None:
+            return [], ''
+        if not isinstance(raw, list) or len(raw) > MAX_FILES:
+            return None, 'No máximo %d anexos por mensagem.' % MAX_FILES
+        files, total = [], 0
+        for item in raw:
+            if not isinstance(item, dict):
+                return None, 'Anexo inválido.'
+            name, mime, data = item.get('name'), item.get('mime', ''), item.get('b64')
+            if not isinstance(name, str) or not name.strip() or len(name) > 200 or not isinstance(mime, str) or len(mime) > 100 or not isinstance(data, str) or not data:
+                return None, 'Anexo inválido.'
+            try:
+                size = len(base64.b64decode(data, validate=True))
+            except (binascii.Error, ValueError):
+                return None, 'Anexo inválido.'
+            total += size
+            if not size or size > MAX_FILE_BYTES or total > MAX_FILES_BYTES:
+                return None, 'Anexos demasiado grandes: até %d MB cada e %d MB no total.' % (MAX_FILE_BYTES >> 20, MAX_FILES_BYTES >> 20)
+            files.append(dict(name=name.strip(), mime=mime.strip().lower(), b64=data))
+        return files, ''
+
     def chat(self, body: dict) -> dict:
-        text = body.get('text')
-        if not isinstance(text, str) or not text.strip():
+        text = body.get('text', '')
+        files, error = self._files(body.get('files'))
+        if error:
+            return dict(ok=False, error=error)
+        if not isinstance(text, str) or (not text.strip() and not files):
             return dict(ok=False, error='Escreve uma mensagem.')
         if len(text) > MAX_TEXT:
             return dict(ok=False, error='Mensagem demasiado longa.')
@@ -328,15 +439,15 @@ class RemoteControl:
             if self.busy or self.external:
                 return dict(ok=False, error='Já há uma resposta em curso.')
             self.busy = True
-        threading.Thread(target=self._run_chat, args=(text.strip(),), daemon=True).start()
+        threading.Thread(target=self._run_chat, args=(text.strip(), files), daemon=True).start()
         return dict(ok=True)
 
-    def _run_chat(self, text: str):
+    def _run_chat(self, text: str, files=()):
         error = ''
         self.hub.publish('busy', True)
-        self.api._stream_js('window.remoteConversationChanged && window.remoteConversationChanged(false, %s)' % json.dumps(text))
+        self.api._stream_js('window.remoteConversationChanged && window.remoteConversationChanged(false, %s)' % json.dumps(text or 'anexo'))
         try:
-            result = self.api.chat(text, [])
+            result = self.api.chat(text, list(files))
             if not result.get('ok'):
                 error = str(result.get('error') or 'Falhou.')
         except Exception as exc:  # noqa: BLE001  (a thread não pode morrer sem avisar o telemóvel)
@@ -385,6 +496,8 @@ def _handler(remote: RemoteControl):
             self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             for name, value in extra:
                 self.send_header(name, value)
+            if self.close_connection is True:  # recusa com a ligação a fechar: diz-se ao cliente, para ele não a reaproveitar
+                self.send_header('Connection', 'close')
             self.end_headers()
             self.wfile.write(body)
 
@@ -425,6 +538,11 @@ def _handler(remote: RemoteControl):
                 except ValueError:
                     after = 0
                 return self._json(dict(ok=True, **remote.hub.wait(max(0, after), POLL_SECONDS)))
+            if path == '/api/media':
+                found = remote.image(parse_qs(urlsplit(self.path).query).get('id', [''])[0])
+                if not found:
+                    return self._json(dict(ok=False, error='Não existe.'), 404)
+                return self._send(200, found[0], found[1])
             if path in get:
                 return self._json(get[path](None))
             self._json(dict(ok=False, error='Não existe.'), 404)
@@ -436,7 +554,17 @@ def _handler(remote: RemoteControl):
                 length = int(self.headers.get('Content-Length') or '0')
             except ValueError:
                 length = -1
-            if length < 0 or length > MAX_BODY:
+            # só um pedido de conversa de um dispositivo emparelhado pode trazer anexos; tudo o resto fica no limite pequeno
+            limit = MAX_UPLOAD_BODY if urlsplit(self.path).path == '/api/chat' and remote.authorised(self._token()) else MAX_BODY
+            if length < 0 or length > limit:
+                # até ao tamanho de um envio com anexos, o corpo é lido e deitado fora (em bocados, sem o guardar) para o
+                # telemóvel receber a recusa em vez de uma ligação cortada a meio; acima disso corta-se logo
+                left = length if 0 < length <= MAX_UPLOAD_BODY else 0
+                while left > 0:
+                    chunk = self.rfile.read(min(left, 65536))
+                    if not chunk:
+                        break
+                    left -= len(chunk)
                 self.close_connection = True
                 return self._json(dict(ok=False, error='Pedido demasiado grande.'), 413)
             raw = self.rfile.read(length)

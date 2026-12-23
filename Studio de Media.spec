@@ -12,7 +12,7 @@ datas += [('bench_server.py', '.'), ('bench_catalog.py', '.'), ('bench_launcher.
 # lista de origens das ferramentas: o pacote não leva as ferramentas, só o manifesto para as instalar
 datas += [('tools_manifest.json', '.'), ('Sources_ferramentas.md', '.')]
 # bloqueios do npm usados pelo instalador (servidores LSP e REA)
-datas += [('installer/lsp/package.json', 'installer/lsp'), ('installer/lsp/package-lock.json', 'installer/lsp'), ('installer/rea/package.json', 'installer/rea'), ('installer/rea/package-lock.json', 'installer/rea'), ('installer/imagemagick-mcp/package-lock.json', 'installer/imagemagick-mcp')]
+datas += [('installer/lsp/package.json', 'installer/lsp'), ('installer/lsp/package-lock.json', 'installer/lsp'), ('installer/rea/package.json', 'installer/rea'), ('installer/rea/package-lock.json', 'installer/rea'), ('installer/imagemagick-mcp/package-lock.json', 'installer/imagemagick-mcp'), ('installer/gopls/go.mod', 'installer/gopls'), ('installer/gopls/go.sum', 'installer/gopls')]
 # ficheiros de apoio das ferramentas da lista (ferramenta.json, etc.): o instalador da app copia-os para a pasta de cada uma
 import json as _json
 for _tool in _json.loads((Path(SPECPATH) / 'tools_manifest.json').read_text(encoding='utf-8'))['tools']:

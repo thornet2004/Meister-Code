@@ -23,6 +23,16 @@ PROPS = dict(model_alias='qwen3.8-27b', default_generation_settings=dict(n_ctx=3
 
 
 class RigModuleTests(unittest.TestCase):
+    def test_perf_summary_converts_server_timings(self):
+        import chat_messages
+        # Dados reais da rig (2.ª corrida: cache a funcionar): prompt 53 = 49 da cache + 4 processados.
+        perf = chat_messages.perf_summary(dict(prompt_n=4, predicted_n=8, prompt_ms=960.0, predicted_ms=200.0, cache_n=49, draft_n=5, draft_n_accepted=5))
+        self.assertEqual(perf['eval_tps'], 40.0)                 # 8 tokens / 0,2 s
+        self.assertEqual(perf['cache_hit'], round(49 / 53, 3))   # 49 de 53 vieram da cache
+        self.assertEqual(perf['mtp_accept'], 1.0)                # 5 de 5 aceites
+        self.assertEqual(chat_messages.perf_summary({}), {}, 'sem dados não inventa nada')
+        self.assertEqual(chat_messages.perf_summary(dict(predicted_n=100, predicted_ms=2000)), {'prompt_n': 0, 'predicted_n': 100, 'eval_tps': 50.0}, 'só geração, sem cache nem MTP')
+
     def test_address_accepts_the_v1_suffix_and_refuses_anything_odd(self):
         self.assertEqual(rig.origin(' http://192.168.0.10:8081/v1/ '), 'http://192.168.0.10:8081')
         self.assertEqual(rig.origin('https://ia.exemplo.pt'), 'https://ia.exemplo.pt')
@@ -491,7 +501,7 @@ class RigBridgeTests(unittest.TestCase):
         self.assertEqual(len(sizes), 3, 'duas recusas seguidas não param o pedido')
         self.assertLess(sizes[2], sizes[1])
         self.assertLessEqual(sizes[1], sizes[0])
-        self.assertGreaterEqual(self.app._token_factor[cfg['providers'][-1]['models'][0]['id']], 1.9,
+        self.assertGreaterEqual(self.app._token_factor[cfg['providers'][-1]['models'][0]['id']], 1.6,   # era 1.9: o valor desce um pouco a cada ferramenta nova do catálogo (1.85 com as de binários, 0.7.40; 1.72 com as de assets, 0.7.44)
                                 'a conta do servidor (o dobro da estimativa) ficou medida pela resposta, sem precisar de recusa')
 
     def test_agent_is_pushed_on_when_it_stops_midway_or_echoes_old_tool_logs(self):
@@ -606,7 +616,7 @@ class RigBridgeTests(unittest.TestCase):
         names = {x['function']['name'] for x in slim}
         self.assertTrue({'ler_ficheiro', 'escrever_ficheiro', 'executar_comando', 'aplicar_patch', 'ler_codigo', 'tarefas_definir', 'git_consultar'} <= names, 'o núcleo vai sempre')
         self.assertFalse(names & {'browser_abrir', 'rig_executar', 'sqlite_consultar', 'excel_analisar', 'agente_delegar', 'ferramenta_instalar'})
-        self.assertEqual(len(hidden), 7)
+        self.assertEqual(len(hidden), 9)
         self.assertLess(len(json.dumps(slim)), len(json.dumps(every)) * 0.6)
         self.assertIn('browser_abrir', {x['function']['name'] for x in t.slim_tools(every, 'procura na internet o preço')[0]}, 'o pedido fala disso: o grupo entra')
         self.assertIn('rig_executar', {x['function']['name'] for x in t.slim_tools(every, 'continua', {'rig_temp_listar'})[0]}, 'já usado nesta conversa: o grupo fica')
@@ -783,6 +793,39 @@ class RigBridgeTests(unittest.TestCase):
         self.assertIn('Ponto de situação', last['text'], 'o pedido acaba com um resumo do modelo, não a seco')
         self.assertIn('limite atingido', [s['title'] for s in last.get('steps', [])])
         self.assertEqual(last['turn_state'], 'limited')
+
+    def test_turning_local_mode_on_shows_the_model_the_rig_has_loaded(self):
+        """Visto no portátil do user (07/12/2026): ao ligar o modo local sem escolha válida, a app ia para o 1.º da lista
+        (qwen3.8-27b) com o heretic carregado na rig — troca de modelo de minutos e imagens recusadas. Teoria dele: «devia
+        verificar o modelo carregado e mostrar o modelo que está»."""
+        import requests
+        listing = dict(object='list', porteiro=1, data=[dict(id='qwen3.8-27b', context=32768), dict(id='visao', context=8192), dict(id='heretic', context=131072)])
+        status = dict(carregados=['heretic'], quentes=['heretic'], a_carregar=None, uso=dict(ultimo=dict(modelo='heretic')))
+
+        def gate(url, **kwargs):
+            if url.endswith('/v1/models'):
+                return Reply(data=listing)
+            return Reply(data=status) if url.endswith('/status') and status is not None else Reply(404)
+        turn_on = dict(enabled=True, address='https://rig.exemplo.pt', api_key='mr-dono')
+        with patch.object(requests, 'get', side_effect=gate):
+            state = self.app.set_rig(turn_on)
+            self.assertEqual(state['selections']['chat']['model_id'], 'heretic', 'o que a rig tem carregado, não o primeiro da lista')
+            self.assertTrue(self.app.set_model('chat', state['selections']['chat']['provider_id'], 'visao')['ok'])
+            self.assertEqual(self.app.set_rig(dict(enabled=True, effort='leve'))['selections']['chat']['model_id'], 'visao', 'a escolha do utilizador mantém-se')
+            self.app.set_rig(dict(enabled=False))
+            status = dict(carregados=[], quentes=[], a_carregar=None)
+            self.assertEqual(self.app.set_rig(turn_on)['selections']['chat']['model_id'], 'visao', 'nada carregado: volta ao último usado nesta app')
+            self.app.set_rig(dict(enabled=False))
+            status = dict(carregados=['qwen3.8-27b', 'heretic'], uso=dict(ultimo=dict(modelo='desconhecido')))
+            self.assertEqual(self.app.set_rig(turn_on)['selections']['chat']['model_id'], 'heretic', 'o carregado mais recente')
+            self.app.set_rig(dict(enabled=False))
+            cfg = self.config.load_config()
+            rig.find(cfg).pop('last_chat', None)
+            self.config.save_config(cfg)
+            status = None
+            self.assertEqual(self.app.set_rig(turn_on)['selections']['chat']['model_id'], 'qwen3.8-27b', 'sem /status nem histórico: o primeiro, como antes')
+        with patch.object(requests, 'get', side_effect=requests.ConnectionError('fora')):
+            self.assertEqual(rig.current_model('https://rig.exemplo.pt', 'x', ['a']), '', 'sem rede não rebenta')
 
     def test_through_the_gateway_models_and_voice_share_one_address(self):
         import requests

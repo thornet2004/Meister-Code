@@ -67,7 +67,8 @@ class LocalToolsTests(unittest.TestCase):
             def adapter(provider,model,messages,tools,params):
                 names={t['function']['name'] for t in tools}
                 self.assertTrue(set(BROWSER_TOOLS).issubset(names))
-                self.assertTrue(set(LOCAL_TOOLS).issubset(names))
+                self.assertTrue((set(LOCAL_TOOLS)-{'biblioteca_procurar','biblioteca_ler'}).issubset(names))  # biblioteca vazia: essas duas não são enviadas
+                self.assertFalse({'biblioteca_procurar','biblioteca_ler'}&names)
                 self.assertIn('sem perguntar',messages[0]['content'])
                 calls.append(messages[:])
                 if len(calls)==1:

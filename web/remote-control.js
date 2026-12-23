@@ -7,8 +7,8 @@
   const $id = (id) => document.querySelector('#' + id);
   let timer = null;
 
-  async function checked(method) {
-    const result = await call(method);
+  async function checked(method, ...args) {
+    const result = await call(method, ...args);
     if (!result.ok) throw new Error(result.error);
     return result;
   }
@@ -35,6 +35,11 @@
     $id('remote-details').classList.toggle('hidden', !data.running);
     $id('remote-start').classList.toggle('hidden', data.running);
     $id('remote-stop').classList.toggle('hidden', !data.running);
+    $id('remote-autostart').checked = !!data.autostart;
+    $id('remote-awake').checked = data.keep_awake !== false;
+    const startup = data.startup || {};
+    $id('remote-startup-row').classList.toggle('hidden', !startup.available);
+    $id('remote-startup').checked = !!startup.on;
     const urls = $id('remote-urls');
     urls.replaceChildren();
     for (const url of data.urls || []) { const item = document.createElement('li'); item.textContent = url; urls.append(item); }
@@ -67,6 +72,66 @@
   };
   $id('remote-start').onclick = guard(async () => { render(await checked('start_remote_control')); });
   $id('remote-stop').onclick = guard(async () => { render(await checked('stop_remote_control')); });
+  $id('remote-autostart').addEventListener('change', async (event) => {
+    const box = event.target;
+    const wanted = box.checked;
+    box.disabled = true;
+    try {
+      render(await checked('set_remote_autostart', wanted));
+      setStatusMessage(wanted ? 'O acesso remoto passa a ligar-se sozinho quando a app abre.' : 'O acesso remoto volta a ligar-se só à mão.');
+    } catch (error) {
+      box.checked = !wanted;
+      showError(error.message);
+    } finally { box.disabled = false; }
+  });
+  $id('remote-awake').addEventListener('change', async (event) => {
+    const box = event.target;
+    const wanted = box.checked;
+    box.disabled = true;
+    try {
+      const data = await checked('set_remote_keep_awake', wanted);
+      render(data);
+      setStatusMessage(!wanted ? 'O PC volta a poder suspender com o acesso remoto ligado.' : data.awake ? 'O PC não suspende enquanto o acesso remoto estiver ligado.' : 'Fica guardado: o PC não suspende quando o acesso remoto estiver ligado.');
+    } catch (error) {
+      box.checked = !wanted;
+      showError(error.message);
+    } finally { box.disabled = false; }
+  });
+  $id('remote-startup').addEventListener('change', async (event) => {
+    const box = event.target;
+    const wanted = box.checked;
+    box.disabled = true;
+    try {
+      render(await checked('set_windows_startup', wanted));
+      setStatusMessage(wanted ? 'A app passa a abrir quando o Windows arranca.' : 'A app deixa de abrir com o Windows.');
+    } catch (error) {
+      box.checked = !wanted;
+      showError(error.message);
+    } finally { box.disabled = false; }
+  });
+  const marks = { ok: '✔', warn: '⚠', bad: '✖' };
+  $id('remote-diagnose').onclick = guard(async () => {
+    const button = $id('remote-diagnose');
+    const list = $id('remote-checks');
+    button.disabled = true;
+    list.classList.remove('hidden');
+    list.replaceChildren(Object.assign(document.createElement('li'), { textContent: 'A verificar… (uns segundos)' }));
+    try {
+      const result = await checked('diagnose_remote_control');
+      list.replaceChildren();
+      for (const check of result.checks || []) {
+        const item = document.createElement('li');
+        item.className = 'check-' + (marks[check.level] ? check.level : 'warn');
+        const mark = document.createElement('span');
+        mark.textContent = marks[check.level] || marks.warn;
+        item.append(mark, ' ' + check.text);
+        list.append(item);
+      }
+    } catch (error) {
+      list.classList.add('hidden');
+      throw error;
+    } finally { button.disabled = false; }
+  });
   $id('remote-forget').onclick = guard(async () => {
     if (!confirm('Esquecer os dispositivos emparelhados? Cada um terá de voltar a emparelhar com o código.')) return;
     render(await checked('forget_remote_devices'));

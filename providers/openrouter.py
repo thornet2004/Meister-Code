@@ -231,7 +231,7 @@ def chat(provider: dict, model: dict, messages: list, tools=None, params=None):
     msg = choices[0].get("message") or {}
     text = _content_to_text(msg.get("content"))
     if choices[0].get('finish_reason') in ('length','content_filter'):
-        return {'content':text+'\n[Resposta incompleta.]','tool_calls':[],'raw_message':{'role':'assistant','content':text},'usage':payload.get('usage'),'finish_reason':choices[0].get('finish_reason')}
+        return {'content':text+'\n[Resposta incompleta.]','tool_calls':[],'raw_message':{'role':'assistant','content':text},'usage':payload.get('usage'),'timings':payload.get('timings'),'finish_reason':choices[0].get('finish_reason')}
 
     tool_calls = []
     for tc in msg.get("tool_calls") or []:
@@ -248,13 +248,16 @@ def chat(provider: dict, model: dict, messages: list, tools=None, params=None):
             {"id": tc.get("id", ""), "name": fn.get("name", ""), "arguments": args}
         )
 
-    return {"content": text, "tool_calls": tool_calls, "raw_message": msg, "usage": payload.get("usage"),'finish_reason':choices[0].get('finish_reason')}
+    return {"content": text, "tool_calls": tool_calls, "raw_message": msg, "usage": payload.get("usage"),"timings":payload.get("timings"),'finish_reason':choices[0].get('finish_reason')}
 
 
 def _chat_stream(url, headers, body, on_delta, cancel=None):
     """Chat com streaming SSE; acumula texto e tool_calls fragmentados."""
     body = dict(body)
     body["stream"] = True
+    # Pedir o uso no streaming: sem isto os servidores compatíveis com a OpenAI (a rig/llama.cpp incluída) não mandam
+    # `usage`/`timings` no stream, e a app ficava com 0 tokens (e sem conta de custo nem medição de velocidade/cache).
+    body.setdefault("stream_options", {"include_usage": True})
     try:
         response = _chat_post(url, json=body, headers=headers, timeout=CHAT_TIMEOUT, stream=True)
     except requests.Timeout:
@@ -272,7 +275,7 @@ def _chat_stream(url, headers, body, on_delta, cancel=None):
             text = _content_to_text(message.get("content"))
             if choices and choices[0].get('finish_reason') in ('length','content_filter'):
                 text+='\n[Resposta incompleta.]';on_delta(text)
-                return {'content':text,'tool_calls':[],'raw_message':{'role':'assistant','content':text},'usage':payload.get('usage'),'finish_reason':choices[0].get('finish_reason')}
+                return {'content':text,'tool_calls':[],'raw_message':{'role':'assistant','content':text},'usage':payload.get('usage'),'timings':payload.get('timings'),'finish_reason':choices[0].get('finish_reason')}
             if text:
                 on_delta(text)
             tool_calls = []
@@ -285,10 +288,11 @@ def _chat_stream(url, headers, body, on_delta, cancel=None):
                     except ValueError:
                         raise ProviderError('Argumentos de ferramenta inválidos; nenhuma chamada executada.') from None
                 tool_calls.append({"id": tc.get("id", ""), "name": fn.get("name", ""), "arguments": args if isinstance(args, dict) else {}})
-            return {"content": text, "tool_calls": tool_calls, "raw_message": message, "usage": payload.get("usage"),'finish_reason':choices[0].get('finish_reason') if choices else None}
+            return {"content": text, "tool_calls": tool_calls, "raw_message": message, "usage": payload.get("usage"),"timings":payload.get("timings"),'finish_reason':choices[0].get('finish_reason') if choices else None}
         parts = []
         tools = {}
         usage = None
+        timings = None   # tempos da llama.cpp (tok/s, cache, aceitação do MTP), quando o servidor os manda
         cancelled = False
         completed=False;finish_reason=None
         for raw_line in response.iter_lines(chunk_size=1, decode_unicode=False):
@@ -313,6 +317,8 @@ def _chat_stream(url, headers, body, on_delta, cancel=None):
             if payload.get('error'):raise ProviderError('O provedor interrompeu a resposta: '+_resumo(payload['error']))
             if payload.get("usage"):
                 usage = payload["usage"]
+            if payload.get("timings"):
+                timings = payload["timings"]
             choices = payload.get("choices") or []
             if not choices:
                 continue
@@ -334,7 +340,7 @@ def _chat_stream(url, headers, body, on_delta, cancel=None):
                 if function.get("arguments"):
                     entry["arguments"] += function["arguments"]
         content = "".join(parts)
-        if cancelled:return {'content':content,'tool_calls':[],'raw_message':{'role':'assistant','content':content},'usage':usage,'cancelled':True}
+        if cancelled:return {'content':content,'tool_calls':[],'raw_message':{'role':'assistant','content':content},'usage':usage,'timings':timings,'cancelled':True}
         if not completed and not finish_reason:raise ProviderError('A ligação terminou antes de concluir a resposta; ferramentas não executadas.')
         if finish_reason in ('length','content_filter'):tools={};content+='\n[Resposta incompleta: '+finish_reason+']'
         normalized = []
@@ -361,6 +367,7 @@ def _chat_stream(url, headers, body, on_delta, cancel=None):
             "tool_calls": normalized,
             "raw_message": raw_message,
             "usage": usage,
+            "timings": timings,
             "cancelled": cancelled,
             "finish_reason":finish_reason,
         }

@@ -15,8 +15,8 @@ import requests
 import config
 from mcp_bridge import MCPManager, validate_server, public_server, redact
 
-REA_VERSION = "6.8.0"
-REA_INTEGRITY = "sha512-9QDeRnGqEDzABZyr04eLnBXBv/c6I9/TWu/6M0MD4pEfkySI/BIgwTODIbAReX3C1x6hjw9+Jlx4A2yUSPZ9ww=="
+REA_VERSION = "7.2.0"
+REA_INTEGRITY = "sha512-cI5q3PhNHIhvpKtY3tqkIDcdfo79S2gcM3xtzzkkz1YYqEyfk7uvu20niLCqvMqyS4Eel03cEfxzg3xj8Ku4pg=="
 NODE_VERSION = "24.22.1"
 NODE_ZIP = "node-v24.22.1-win-x64.zip"
 NODE_SHA256 = "d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5"

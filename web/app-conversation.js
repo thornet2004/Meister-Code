@@ -2,10 +2,10 @@
 // Conversa: contexto, rascunhos, mensagens, envio, streaming e estado.
 // Script clássico: partilha o âmbito global com os outros ficheiros app-*.js (ver index.html).
 
-async function loadConversation() {
+async function loadConversation(keepReading) {
   const res = await call("get_conversation");
   if (!res.ok) return showError(res.error);
-  renderConversation(res.messages || []);
+  renderConversation(res.messages || [], keepReading);
   await refreshContextUsage();
 }
 
@@ -63,6 +63,7 @@ function restoreDraft() {
   const key = draftKey();
   if (key !== lastDraftKey) {
     lastDraftKey = key;
+    ChatQueue.load();   // a fila é da conversa
     contextWarningDismissed = false;
     el.composer.value = "";
     autosize();
@@ -151,7 +152,10 @@ async function refreshContextUsage() {
   }
 }
 
-function renderConversation(messages) {
+function renderConversation(messages, keepReading) {
+  // keepReading: a mesma conversa redesenhada no fim de um pedido. Se o utilizador subiu para ler, fica onde estava.
+  const stay = Boolean(keepReading) && el.chat.dataset.follow === "off";
+  const readingAt = el.chat.scrollTop;
   el.chat.innerHTML = "";
   // Sem mensagens: o #chat fica vazio e o estado "ecrã inicial" (body.chat-empty)
   // mostra a marca de água "meistercode" e centra o compositor (ver app-shell.js + style.css).
@@ -160,6 +164,11 @@ function renderConversation(messages) {
   messages.forEach((message, index) => {
     el.chat.appendChild(renderMessage(message, index, { isLastAssistant: index === lastAssistant }));
   });
+  if (stay) {
+    el.chat.scrollTop = readingAt;
+    return;
+  }
+  el.chat.dataset.follow = "on";  // abrir/recarregar uma conversa começa no fim (ver chat-scroll.js)
   el.chat.scrollTop = el.chat.scrollHeight;
 }
 
@@ -472,34 +481,70 @@ async function loadMedia(path) {
   return null;
 }
 
-async function send() {
-  if (chatBusy || attachmentReads) return;
+// Enquanto o modelo trabalha, a caixa continua a aceitar texto: a mensagem fica em fila e o modelo lê-a antes da ronda
+// seguinte, sem parar o pedido (0.7.39; antes era preciso Parar, escrever e mandar continuar).
+async function interject() {
   const text = el.composer.value.trim();
+  if (!text) return;
+  if (pendingAttachments.length) return toast("Com o modelo a trabalhar só segue texto. Os anexos vão na próxima mensagem.", "warning");
+  clearError();
+  el.composer.value = "";
+  autosize();
+  clearDraft();
+  const res = await call("chat_interject", text);
+  if (!res.ok) {
+    if (!el.composer.value.trim()) { el.composer.value = text; autosize(); saveDraft(); }
+    return toast(res.error || "A mensagem não foi entregue.", "warning");
+  }
+  appendOptimisticUser(text, []);
+  const bubble = el.chat.lastElementChild;
+  if (bubble) bubble.classList.add("interjected");
+  // a resposta em curso continua por baixo da mensagem acabada de enviar
+  for (const live of [chatStreamEl, document.getElementById("typing")]) if (live) el.chat.appendChild(live);
+  setStatusMessage("Mensagem entregue: o modelo lê-a a seguir ao passo em curso.");
+}
+
+async function send(queued) {
+  const fromQueue = typeof queued === "string";   // pedido que estava na fila: não mexe na caixa nem nos anexos
+  if (chatBusy) return fromQueue ? undefined : interject();
+  if (attachmentReads && !fromQueue) return;
+  const text = fromQueue ? queued : el.composer.value.trim();
   if (!text && pendingAttachments.length === 0) return;
   clearError();
 
-  const pend = pendingAttachments.slice();
+  const pend = fromQueue ? [] : pendingAttachments.slice();
   const attachments = pend.map((a) => ({ name: a.name, mime: a.mime, b64: a.b64 }));
 
   // Mostra já a mensagem do utilizador no chat (antes de o modelo responder).
   appendOptimisticUser(text, pend);
 
-  el.composer.value = "";
-  autosize();
-  clearDraft();
-  pendingAttachments = [];
-  renderAttachments();
+  if (!fromQueue) {
+    el.composer.value = "";
+    autosize();
+    clearDraft();
+    pendingAttachments = [];
+    renderAttachments();
+  }
 
+  ChatQueue.stopped = false;
   setBusy(true);
   showTyping(true);
   const res = await call("chat", text, attachments);
   showTyping(false);
   setBusy(false);
   if (!res.ok) showError(res.error);
-  await loadConversation();
+  await loadConversation(true);
+  if (res.unread && res.unread.length) {
+    // escritas a meio mas o pedido acabou (ou foi parado) antes de o modelo as ler: voltam à caixa, nada se perde
+    el.composer.value = [...res.unread, el.composer.value.trim()].filter(Boolean).join("\n");
+    autosize();
+    saveDraft();
+    toast("O modelo acabou antes de ler a tua última mensagem; ficou na caixa para enviares.", "warning");
+  }
   if (res.ok && res.compacted !== undefined) {
     toast(`Contexto compactado: ${res.compacted} mensagens resumidas, ${res.kept} mantidas.`, "success", { label: "Desfazer", run: undoCompaction });
   }
+  ChatQueue.afterTurn(!!res.ok);   // havendo pedidos na fila, segue o próximo (ou a fila pára, se este correu mal ou foi parado)
 }
 
 function appendOptimisticUser(text, attachments) {
@@ -512,6 +557,7 @@ function appendOptimisticUser(text, attachments) {
     files: attachments.filter((a) => !a.isImage).map((a) => ({ name: a.name, kind: "other" })),
   };
   el.chat.appendChild(renderMessage(msg));
+  el.chat.dataset.follow = "on";  // quem envia quer ver a resposta
   el.chat.scrollTop = el.chat.scrollHeight;
 }
 
@@ -525,7 +571,7 @@ function showTyping(on) {
       t.innerHTML = `<div class="msg-head"><span class="avatar">🤖</span><span class="role">Assistente</span></div>` +
         `<div class="bubble typing-bubble"><span></span><span></span><span></span></div>`;
       el.chat.appendChild(t);
-      el.chat.scrollTop = el.chat.scrollHeight;
+      if (el.chat.dataset.follow !== "off") el.chat.scrollTop = el.chat.scrollHeight;
     }
   } else if (t) {
     t.remove();
@@ -556,7 +602,7 @@ window.appendStream = function (text) {
   chatStreamText += text;
   const bubble = chatStreamEl.querySelector(".bubble");
   if (bubble) bubble.textContent = chatStreamText;
-  el.chat.scrollTop = el.chat.scrollHeight;
+  if (el.chat.dataset.follow !== "off") el.chat.scrollTop = el.chat.scrollHeight;  // subiu para ler: fica onde está
 };
 
 window.endStream = function () {
@@ -574,16 +620,20 @@ async function newConversation() {
   refreshContextUsage();
 }
 
+const COMPOSER_PLACEHOLDER = "Escreve uma mensagem, arrasta ou cola ficheiros…";
+
 function setBusy(busy) {
   chatBusy = busy;
   if($('#sel-agent-profile'))$('#sel-agent-profile').disabled=busy;
-  el.btnSend.disabled = busy || attachmentReads > 0;
+  el.btnSend.disabled = !busy && attachmentReads > 0;
   if (el.btnStop) {
     el.btnStop.classList.toggle("hidden", !busy);
     el.btnStop.disabled = false;
   }
-  if (el.btnSend) el.btnSend.classList.toggle("hidden", busy);
-  el.composer.disabled = busy;
+  if (el.btnSend) el.btnSend.title = busy ? "Enviar ao modelo sem o parar" : "Enviar";
+  const queueButton = document.getElementById("btn-queue");
+  if (queueButton) queueButton.classList.toggle("hidden", !busy);
+  el.composer.placeholder = busy ? "Escreve ao modelo enquanto ele trabalha (ele lê a seguir ao passo em curso)…" : COMPOSER_PLACEHOLDER;
   el.status.className = "status" + (busy ? " busy" : "");
   el.status.textContent = busy ? "A trabalhar…  (vídeo pode demorar 1–3 min)" : "";
 }

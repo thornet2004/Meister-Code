@@ -13,8 +13,12 @@ def uri_key(uri):
 
 # Servidores conhecidos. "node": ficheiro de entrada dentro de Ferramentas/_Runtime/lsp/node_modules
 # (instalado com a app). "path": executável que se procura no PATH; "tool": pasta em Ferramentas onde a lista
-# de ferramentas da app o instala (clangd e rust-analyzer), vista primeiro.
-# "languages": extensão -> languageId do protocolo.
+# de ferramentas da app o instala (clangd, rust-analyzer e os da 0.7.42), vista primeiro.
+# "languages": extensão -> languageId do protocolo. "names": nome de ficheiro sem extensão própria -> languageId.
+# "quiet": o servidor não publica nada quando não acha problemas; ao fim destes segundos sem resposta, a lista vazia é o resultado.
+# "auto": False tira-o dos diagnósticos automáticos depois de cada edição (continua disponível em lsp_diagnosticos).
+# "unversioned": o servidor publica os diagnósticos com uma versão que não é a do documento (o OmniSharp manda sempre 0): vale o que chegar depois do envio.
+# "start": segundos que o servidor pode levar a arrancar (os de Java e C# são lentos). "needs": o que tem de existir no PC.
 SERVERS={
  'python':dict(label='Python · Pyright',node='pyright/langserver.index.js',args=['--stdio'],languages={'.py':'python','.pyi':'python'}),
  'typescript':dict(label='JavaScript/TypeScript',node='typescript-language-server/lib/cli.mjs',args=['--stdio'],languages={'.js':'javascript','.jsx':'javascriptreact','.ts':'typescript','.tsx':'typescriptreact','.mjs':'javascript','.cjs':'javascript'}),
@@ -26,16 +30,77 @@ SERVERS={
  'php':dict(label='PHP · Intelephense',node='intelephense/lib/intelephense.js',args=['--stdio'],languages={'.php':'php'}),
  'rust':dict(label='Rust · rust-analyzer',path='rust-analyzer',tool='RustAnalyzer',args=[],languages={'.rs':'rust'}),
  'cpp':dict(label='C/C++ · clangd',path='clangd',tool='Clangd',args=[],languages={'.c':'c','.h':'c','.cpp':'cpp','.cc':'cpp','.cxx':'cpp','.hpp':'cpp','.hh':'cpp'}),
+ # 0.7.42 (pedido do user, 11/12/2026: «adiciona os componentes novos de mais linguagens»)
+ 'docker':dict(label='Dockerfile',node='dockerfile-language-server-nodejs/bin/docker-langserver',args=['--stdio'],languages={'.dockerfile':'dockerfile'},names={'dockerfile':'dockerfile','containerfile':'dockerfile'}),
+ 'lua':dict(label='Lua · lua-language-server',path='lua-language-server',tool='LuaLS',args=[],languages={'.lua':'lua'}),
+ 'markdown':dict(label='Markdown · marksman',path='marksman',tool='Marksman',args=['server'],languages={'.md':'markdown','.markdown':'markdown'},quiet=4,auto=False),
+ 'toml':dict(label='TOML · taplo',path='taplo',tool='Taplo',args=['lsp','stdio'],languages={'.toml':'toml'}),
+ 'csharp':dict(label='C# · OmniSharp',path='OmniSharp',tool='OmniSharp',args=['-lsp','--encoding','utf-8'],languages={'.cs':'csharp'},start=60,unversioned=True,needs='Precisa do .NET SDK instalado no PC.'),
+ 'java':dict(label='Java · Eclipse JDT',path='jdtls',tool='JDTLS',args=[],languages={'.java':'java'},start=120,needs='Precisa de Java 21 ou mais recente no PC (ou do JDK que vem com a ferramenta ClassRevive).'),
+ 'go':dict(label='Go · gopls',path='gopls',tool='Gopls',args=[],languages={'.go':'go'},start=30,needs='Precisa do Go (ferramenta «Go» da lista, ou no PATH).'),
 }
 LANGUAGE_IDS={ext:language for server in SERVERS.values() for ext,language in server['languages'].items()}
 KIND_BY_EXTENSION={ext:kind for kind,server in SERVERS.items() for ext in server['languages']}
-SUPPORTED='Python, JavaScript/TypeScript, HTML, CSS, JSON, Bash, YAML e PHP; C/C++ e Rust com o clangd e o rust-analyzer instalados pela lista de ferramentas (ou no PATH)'
+NAME_IDS={name:language for server in SERVERS.values() for name,language in server.get('names',{}).items()}
+KIND_BY_NAME={name:kind for kind,server in SERVERS.items() for name in server.get('names',{})}
+SUPPORTED=('Python, JavaScript/TypeScript, HTML, CSS, JSON, Bash, YAML, PHP e Dockerfile; C/C++, Rust, Lua, Markdown, TOML, C#, Java e Go com o servidor de cada um '
+           'instalado pela lista de ferramentas (ou no PATH)')
 _ENV={'PATH','PATHEXT','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE','HOME','PROGRAMFILES','PROGRAMFILES(X86)',
-      'GOPATH','GOROOT','GOCACHE','GOMODCACHE','GOFLAGS','CARGO_HOME','RUSTUP_HOME','RUSTUP_TOOLCHAIN'}
+      'GOPATH','GOROOT','GOCACHE','GOMODCACHE','GOFLAGS','CARGO_HOME','RUSTUP_HOME','RUSTUP_TOOLCHAIN',
+      'PROGRAMDATA','PROGRAMW6432','SYSTEMDRIVE','USERNAME','DOTNET_ROOT','DOTNET_ROOT(X86)','NUGET_PACKAGES','MSBUILDSDKSPATH','JAVA_HOME'}
+JAVA_MINIMUM=21
+DEAD_PROXY='http://127.0.0.1:9'
+
+_FOUND={}
+def tool_file(tool,name):
+    """Ficheiro instalado pela lista de ferramentas da app em Ferramentas/<pasta>/app, se existir.
+    A procura percorre a pasta (a do Go tem 15 mil ficheiros): o que se achou fica em memória, e um «não há» vale 20 segundos."""
+    folder=config.application_root()/'Ferramentas'/tool/'app';key=(str(folder),name);known=_FOUND.get(key)
+    if known and (Path(known[0]).is_file() if known[0] else time.monotonic()-known[1]<20):return known[0]
+    try:matches=sorted(folder.rglob(name)) if folder.is_dir() else []
+    except OSError:matches=[]
+    _FOUND[key]=(str(matches[0]) if matches else None,time.monotonic())
+    return _FOUND[key][0]
+
+def shellcheck():
+    """O shellcheck que dá os diagnósticos ao servidor Bash: o da lista de ferramentas, ou o do PATH."""
+    return tool_file('ShellCheck','shellcheck.exe') or shutil.which('shellcheck')
+
+_JAVA={}
+def java_version(executable):
+    """Versão principal de um java (21, 25…), ou 0 se não der para saber. Fica em memória por executável."""
+    if executable not in _JAVA:
+        import re
+        try:
+            done=subprocess.run([executable,'-version'],capture_output=True,text=True,timeout=15,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            found=re.search(r'version "(\d+)(?:\.(\d+))?',done.stderr+done.stdout)
+            _JAVA[executable]=(int(found.group(2) or 0) if found.group(1)=='1' else int(found.group(1))) if found else 0
+        except (OSError,subprocess.SubprocessError):_JAVA[executable]=0
+    return _JAVA[executable]
+
+def find_java():
+    """Um java com a versão mínima do Eclipse JDT: JAVA_HOME, o do PATH, ou o JDK que vem com a ferramenta ClassRevive."""
+    exe='java.exe' if os.name=='nt' else 'java'
+    candidates=[str(Path(os.environ['JAVA_HOME'])/'bin'/exe)] if os.environ.get('JAVA_HOME') else []
+    candidates+=[shutil.which('java') or '']
+    root=config.application_root()/'Ferramentas'/'ClassRevive'
+    try:candidates+=[str(p) for p in sorted(root.rglob(exe))[:4]] if root.is_dir() else []
+    except OSError:pass
+    return next((c for c in candidates if c and Path(c).is_file() and java_version(c)>=JAVA_MINIMUM),None)
+
+def find_go():
+    """O programa go de que o gopls precisa: o da ferramenta «Go», ou o do PATH."""
+    return tool_file('Go','go.exe' if os.name=='nt' else 'go') or shutil.which('go')
+
+def language_id(path):
+    path=Path(path)
+    return LANGUAGE_IDS.get(path.suffix.lower()) or NAME_IDS.get(path.name.lower()) or 'plaintext'
 
 def limits(kind):
     """O que este servidor não verifica, para uma lista vazia não ser lida como «sem erros»."""
-    if kind=='bash' and not shutil.which('shellcheck'):return 'O servidor Bash só devolve diagnósticos com o shellcheck instalado e no PATH, e não está: uma lista vazia NÃO significa que o script esteja correto. Símbolos, definições e referências funcionam.'
+    if kind=='bash' and not shellcheck():return 'O servidor Bash só devolve diagnósticos com o shellcheck (ferramenta «ShellCheck» da lista, ou no PATH), e não está instalado: uma lista vazia NÃO significa que o script esteja correto. Símbolos, definições e referências funcionam.'
+    if kind=='markdown':return 'O marksman só confere ligações entre documentos se a pasta do projecto tiver .git ou um ficheiro .marksman.toml na raiz; sem isso só vê as referências dentro do próprio ficheiro. Não verifica ortografia nem formatação.'
+    if kind=='toml':return 'Sintaxe TOML. Sem esquemas: não sabe que chaves são válidas num pyproject.toml ou Cargo.toml.'
     if kind=='html':return 'O servidor HTML valida o CSS e o JavaScript embutidos, não a estrutura do HTML (etiquetas por fechar não são assinaladas).'
     if kind=='json':return 'Sintaxe JSON e esquemas locais. Esquemas indicados por endereço http(s) não são descarregados nem aplicados.'
     if kind=='yaml':return 'Sintaxe YAML. O catálogo de esquemas da Internet está desligado: não há validação por esquema.'
@@ -43,14 +108,17 @@ def limits(kind):
 
 def kind_for(path):
     """Servidor que trata este ficheiro, ou None."""
-    return KIND_BY_EXTENSION.get(Path(path).suffix.lower())
+    path=Path(path)
+    return KIND_BY_EXTENSION.get(path.suffix.lower()) or KIND_BY_NAME.get(path.name.lower())
 
 class Client:
-    def __init__(self,command,workspace,kind):
+    def __init__(self,command,workspace,kind,extra_env=None):
         self.workspace=Path(workspace).resolve();self.kind=kind
         self.write_lock=threading.Lock();self.pending={};self.diagnostics={};self.documents={};self.seq=0;self.closed=False
         self.events=threading.Condition();self.errors=[]
         env={k:v for k,v in os.environ.items() if k.upper() in _ENV}
+        for name,value in (extra_env or {}).items():
+            env[name]=value+os.pathsep+env.get('PATH','') if name=='PATH' else value
         self.process=subprocess.Popen(command,cwd=self.workspace,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         threading.Thread(target=self._reader,daemon=True).start()
         threading.Thread(target=self._stderr,daemon=True).start()
@@ -63,12 +131,15 @@ class Client:
             if kind=='php':
                 storage=Path(tempfile.gettempdir())/'meistercode-lsp'/'intelephense';storage.mkdir(parents=True,exist_ok=True)
                 options.update(storagePath=str(storage),globalStoragePath=str(storage),clearCache=False)
-            self.request('initialize',dict(processId=os.getpid(),rootUri=self.workspace.as_uri(),workspaceFolders=[dict(uri=self.workspace.as_uri(),name=self.workspace.name)],capabilities=dict(workspace=dict(configuration=True,workspaceFolders=True),textDocument=dict(publishDiagnostics=dict(versionSupport=True),documentSymbol=dict(hierarchicalDocumentSymbolSupport=True))),initializationOptions=options),20)
+            self.request('initialize',dict(processId=os.getpid(),rootUri=self.workspace.as_uri(),workspaceFolders=[dict(uri=self.workspace.as_uri(),name=self.workspace.name)],capabilities=dict(workspace=dict(configuration=True,workspaceFolders=True),textDocument=dict(publishDiagnostics=dict(versionSupport=True),documentSymbol=dict(hierarchicalDocumentSymbolSupport=True))),initializationOptions=options),max(20,SERVERS[kind].get('start',20)))
             self.notify('initialized',{})
             self.notify('workspace/didChangeConfiguration',{'settings':self.settings()})
         except Exception:self.close();raise
     def settings(self):
-        return {'python':{'analysis':{'diagnosticMode':'openFilesOnly','autoSearchPaths':True,'typeCheckingMode':'basic','exclude':['**/node_modules','**/.venv','**/Ferramentas','**/build','**/dist']}},'javascript':{'validate':{'enable':True}},'typescript':{'validate':{'enable':True}},
+        return {'bashIde':{'shellcheckPath':shellcheck() or ''},'Lua':{'telemetry':{'enable':False}},'gopls':{},'java':{'telemetry':{'enabled':False}},
+                # o taplo vai buscar um catálogo de esquemas à Internet se não se disser que não
+                'evenBetterToml':{'schema':{'enabled':False,'catalogs':[],'associations':{},'links':False,'cache':{'memoryExpiration':0,'diskExpiration':0}}},
+                'python':{'analysis':{'diagnosticMode':'openFilesOnly','autoSearchPaths':True,'typeCheckingMode':'basic','exclude':['**/node_modules','**/.venv','**/Ferramentas','**/build','**/dist']}},'javascript':{'validate':{'enable':True}},'typescript':{'validate':{'enable':True}},
                 'css':{'validate':True},'scss':{'validate':True},'less':{'validate':True},'html':{'validate':{'scripts':True,'styles':True}},
                 'json':{'validate':{'enable':True},'schemas':[],'format':{'enable':False}},
                 # sem pedidos à rede nem telemetria: nada de catálogo de esquemas, nada de Application Insights
@@ -141,23 +212,24 @@ class Client:
         previous=self.documents.get(key)
         if previous and previous[0]==sha and key in self.diagnostics:
             stamp,cached=self.diagnostics[key]
-            if cached.get('version',previous[1])==previous[1] and time.monotonic()-stamp>=1.2:return self._result(p,sha,cached)
+            if (cached.get('version',previous[1])==previous[1] or SERVERS[self.kind].get('unversioned')) and time.monotonic()-stamp>=1.2:return self._result(p,sha,cached)
         same=previous and previous[0]==sha
         version=previous[1] if same else (previous[1]+1) if previous else 1
         self.documents[key]=(sha,version);started=time.monotonic()
         if not same:self.diagnostics.pop(key,None)
         if previous and not same:self.notify('textDocument/didChange',dict(textDocument=dict(uri=uri,version=version),contentChanges=[dict(text=text)]))
         elif not previous:
-            language=LANGUAGE_IDS.get(p.suffix.lower(),'plaintext')
+            language=language_id(p)
             self.notify('textDocument/didOpen',dict(textDocument=dict(uri=uri,languageId=language,version=version,text=text)))
         with self.events:
             while time.monotonic()-started<timeout:
                 value=self.diagnostics.get(key)
                 if value:
                     stamp,params=value
-                    if params.get('version',version)==version and time.monotonic()-stamp>=1.2 and time.monotonic()-started>=2:
+                    if (params.get('version',version)==version or (SERVERS[self.kind].get('unversioned') and stamp>=started)) and time.monotonic()-stamp>=1.2 and time.monotonic()-started>=2:
                         return self._result(p,sha,params)
                 if self.process.poll() is not None:raise RuntimeError('O servidor LSP terminou: '+' '.join(self.errors)[-1000:])
+                if not value and SERVERS[self.kind].get('quiet') and time.monotonic()-started>=SERVERS[self.kind]['quiet']:return self._result(p,sha,{})
                 self.events.wait(.15)
         return dict(path=str(p),sha256=sha,server=self.kind,status='pending',diagnostics=[],message='Análise ainda em curso; volta a consultar os diagnósticos.')
     def _result(self,path,sha,params):
@@ -207,7 +279,10 @@ class Client:
         try:self.process.stdin.close()
         except OSError:pass
         if self.process.poll() is None:
-            if os.name=='nt':subprocess.run(['taskkill','/PID',str(self.process.pid),'/T','/F'],capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),timeout=5)
+            if os.name=='nt':
+                # os servidores de Java e C# têm árvores de processos grandes e o taskkill pode demorar: se exceder o tempo, mata-se o principal
+                try:subprocess.run(['taskkill','/PID',str(self.process.pid),'/T','/F'],capture_output=True,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),timeout=15)
+                except (subprocess.TimeoutExpired,OSError):self.process.kill()
             else:self.process.terminate()
         try:self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:self.process.kill()
@@ -220,22 +295,46 @@ class LanguageServers:
         return node,{kind:modules/server['node'] for kind,server in SERVERS.items() if 'node' in server}
     def tool_binary(self,server):
         """Executável instalado pela lista de ferramentas da app em Ferramentas/<pasta>/app, se existir."""
-        if 'tool' not in server:return None
-        folder=config.application_root()/'Ferramentas'/server['tool']/'app'
-        try:matches=sorted(folder.rglob(server['path']+'.exe')) if folder.is_dir() else []
-        except OSError:matches=[]
-        return str(matches[0]) if matches else None
-    def command(self,kind):
-        """Linha de comando do servidor, ou None se não estiver instalado."""
+        return tool_file(server['tool'],server['path']+'.exe') if 'tool' in server else None
+    def command(self,kind,workspace=None):
+        """Linha de comando do servidor, ou None se não estiver instalado (ou se faltar o que ele precisa no PC)."""
         server=SERVERS[kind]
         if 'node' in server:
             node,paths=self.locations()
             return [str(node),str(paths[kind]),*server['args']] if node.is_file() and paths[kind].is_file() else None
+        if kind=='java':return self.java_command(workspace)
+        if kind=='go' and not find_go():return None
+        if kind=='csharp' and not shutil.which('dotnet'):return None
         found=self.tool_binary(server) or shutil.which(server['path'])
         return [found,*server['args']] if found else None
+    def java_command(self,workspace=None):
+        """Eclipse JDT: corre com o java do PC. A pasta da ferramenta pode não deixar escrever, por isso a configuração de
+        origem é partilhada só para leitura e o que o servidor escreve (configuração e dados do workspace) fica na pasta temporária."""
+        launcher=tool_file('JDTLS','org.eclipse.equinox.launcher_*.jar');java=find_java()
+        if not launcher or not java:return None
+        home=Path(launcher).parent.parent;shared=home/('config_win' if os.name=='nt' else 'config_linux')
+        base=Path(tempfile.gettempdir())/'meistercode-lsp'/'jdtls'
+        data=base/('ws-'+hashlib.sha256(str(Path(workspace or '.').resolve()).casefold().encode()).hexdigest()[:16])
+        return [java,'-Declipse.application=org.eclipse.jdt.ls.core.id1','-Dosgi.bundles.defaultStartLevel=4','-Declipse.product=org.eclipse.jdt.ls.core.product',
+                '-Dosgi.checkConfiguration=true','-Dosgi.sharedConfiguration.area='+str(shared),'-Dosgi.sharedConfiguration.area.readOnly=true','-Dosgi.configuration.cascaded=true',
+                '-Xms128m','-Xmx1G','--add-modules=ALL-SYSTEM','--add-opens','java.base/java.util=ALL-UNNAMED','--add-opens','java.base/java.lang=ALL-UNNAMED',
+                '-jar',launcher,'-configuration',str(base/'config'),'-data',str(data)]
+    def extra_env(self,kind):
+        """Ambiente próprio de um servidor. O gopls precisa do go no PATH; não vai buscar módulos nem versões do Go à Internet."""
+        if kind=='go':
+            go=find_go()
+            return dict(PATH=str(Path(go).parent),GOPROXY='off',GOTOOLCHAIN='local',GOTELEMETRY='off',GOFLAGS='-mod=readonly') if go else {}
+        if kind=='csharp':return dict(DOTNET_CLI_TELEMETRY_OPTOUT='1',DOTNET_NOLOGO='1')
+        # O taplo pede um catálogo de esquemas à Internet logo ao arrancar, antes de ler a configuração que o desliga:
+        # aponta-se o proxy dele para uma porta local fechada, e o pedido morre no próprio PC.
+        if kind=='toml':return dict(HTTPS_PROXY=DEAD_PROXY,HTTP_PROXY=DEAD_PROXY,ALL_PROXY=DEAD_PROXY,NO_PROXY='')
+        return {}
     def installed_extensions(self):
         """Extensões com servidor pronto a usar (para os diagnósticos automáticos depois de editar)."""
-        return {ext for kind,server in SERVERS.items() if self.command(kind) for ext in server['languages']}
+        return {ext for kind,server in SERVERS.items() if server.get('auto',True) and self.command(kind) for ext in server['languages']}
+    def installed_names(self):
+        """Nomes de ficheiro sem extensão própria (Dockerfile) com servidor pronto a usar."""
+        return {name for kind,server in SERVERS.items() if server.get('names') and self.command(kind) for name in server['names']}
     def status(self):
         return [dict(name=kind,label=server['label'],source='bundled' if 'node' in server else 'path',executable=server.get('path',''),extensions=sorted(server['languages']),installed=self.command(kind) is not None,connected=any(c.kind==kind and c.process.poll() is None for c in self.clients.values())) for kind,server in SERVERS.items()]
     def diagnose(self,workspace,path,timeout=12):
@@ -247,10 +346,11 @@ class LanguageServers:
         if not p.is_relative_to(Path(workspace).resolve()):raise ValueError('Ficheiro fora do workspace LSP.')
         if not kind:return dict(path=str(p),status='unsupported',diagnostics=[],message='LSP disponível para '+SUPPORTED+'.')
         with self.lock:
-            command=self.command(kind)
+            command=self.command(kind,workspace)
             if not command:
                 server=SERVERS[kind]
-                message='Servidor LSP não instalado.' if 'node' in server else ('Servidor LSP não instalado: instala «'+server['label'].split(' · ')[1]+'» em Ferramentas → Atualizar ferramentas (ou põe '+server['path']+' no PATH) para ter '+server['label'].split(' ·')[0]+'.' if 'tool' in server else 'Servidor LSP não encontrado: instala '+server['path']+' e põe-no no PATH para ter '+server['label'].split(' ·')[0]+'.')
+                name=server['label'].split(' · ')[-1]
+                message='Servidor LSP não instalado.' if 'node' in server else ('Servidor LSP indisponível: instala «'+name+'» em Ferramentas → Atualizar ferramentas (ou põe '+server['path']+' no PATH) para ter '+server['label'].split(' ·')[0]+'. '+server.get('needs','')).strip()
                 return dict(path=str(p),status='unavailable',diagnostics=[],message=message)
             key=(str(Path(workspace).resolve()),kind)
             client=self.clients.get(key)
@@ -258,7 +358,9 @@ class LanguageServers:
                 # Limit background processes when switching projects or languages repeatedly.
                 if len(self.clients)>=6:
                     old=next(iter(self.clients));self.clients.pop(old).close()
-                client=Client(command,workspace,kind);self.clients[key]=client
+                if kind=='java':
+                    for part in (command[command.index('-configuration')+1],command[command.index('-data')+1]):Path(part).mkdir(parents=True,exist_ok=True)
+                client=Client(command,workspace,kind,self.extra_env(kind));self.clients[key]=client
             result=callback(client,p);note=limits(kind)
             if note and isinstance(result,dict) and 'diagnostics' in result:result['limits']=note
             return result

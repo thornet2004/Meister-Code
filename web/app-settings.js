@@ -9,6 +9,10 @@ function syncAgentControls() {
   el.agScope.value = ag.scope || "project";
   el.agApproval.value = ag.approval || "each";
   el.agDangerous.checked = ag.confirm_dangerous !== false;
+  el.agReview.checked = ag.final_review !== false;
+  el.agPlan.checked = ag.plan_first !== false;
+  el.agLook.checked = ag.look_first !== false;
+  el.agLearn.checked = ag.learn !== false;
   const risky = ag.enabled && (ag.scope === "computer" || ag.approval === "auto");
   el.agWarn.classList.toggle("hidden", !risky);
   // Chip "🤖 Agente" na barra de modelos
@@ -27,6 +31,10 @@ async function onAgentChange() {
     scope: el.agScope.value,
     approval: el.agApproval.value,
     confirm_dangerous: el.agDangerous.checked,
+    final_review: el.agReview.checked,
+    plan_first: el.agPlan.checked,
+    look_first: el.agLook.checked,
+    learn: el.agLearn.checked,
   });
   if (!res.ok) return showError(res.error);
   applyState(res);
@@ -39,10 +47,10 @@ window.showApproval = function (req) {
     currentApprovalId = req.id;
     const cat = $("#approval-cat");
     const dangerous = req.category === "dangerous";
-    cat.textContent = dangerous ? "perigoso" : req.category === "command" ? "comando" : req.category === "write" ? "escrita" : req.category === "instalar" ? "instalar ferramenta" : req.category;
+    cat.textContent = dangerous ? "perigoso" : req.category === "command" ? "comando" : req.category === "write" ? "escrita" : req.category === "instalar" ? "instalar ferramenta" : req.category === "help" ? "ajuda externa" : req.category === "publicar" ? "enviar para fora" : req.category;
     cat.className = "badge " + (dangerous ? "danger" : req.category === "command" ? "video" : "audio");
     // Um comando perigoso e a instalação de uma ferramenta são autorizados um a um: sem "permitir nesta sessão".
-    $("#approval-session").classList.toggle("hidden", dangerous || req.category === "instalar");
+    $("#approval-session").classList.toggle("hidden", dangerous || req.category === "instalar" || req.category === "publicar");
     $("#approval-summary").textContent = req.summary || "Ação do agente";
     $("#approval-detail").textContent = req.detail || "";
     $("#approval-modal").classList.remove("hidden");
@@ -274,9 +282,11 @@ async function discoverModels(pid){
 /* ---------------- Seletores: um por coisa (conversa, código, imagem, vídeo, áudio) ---------------- */
 // Pedidos do user (24/11/2026): «quero ser eu a escolher os modelos para cada coisa» — nada é escolhido pela app; e «quero
 // distinguir chat com código». Cada campo mostra os modelos da sua categoria no catálogo do provedor.
-const MODEL_SLOTS = ["chat", "code", "image", "video", "audio"];
+const MODEL_SLOTS = ["chat", "code", "image", "video", "audio", "help"];
 function slotModels(provider, slot, current) {
-  const type = slot === "code" ? "chat" : slot;
+  const type = slot === "code" || slot === "help" ? "chat" : slot;
+  // «Ajuda»: nunca um modelo da rig (ela só tem um carregado de cada vez; o apoio vem de outro provedor)
+  if (slot === "help" && provider?.rig) return [];
   return (provider?.models || []).filter(model => (model.type || "image") === type && model.catalog_available !== false
     // «Código»: só os modelos de conversa que o catálogo marca como bons a programar (o que está escolhido nunca sai da lista)
     && (slot !== "code" || model.categories?.includes("code") || (current && provider.id === current.provider_id && model.id === current.model_id)));
@@ -292,13 +302,13 @@ function fillModelPicker() {
     const current = state.selections[slot] || {};
     const first = new Option("(escolhe um modelo)", "");
     select.replaceChildren(first);
-    for (const provider of state.providers) {
+    for (const provider of (slot === "help" ? state.allProviders || state.providers : state.providers)) {  // «Ajuda»: os online contam mesmo em modo local
       const models = slotModels(provider, slot, current);
       if (!models.length) continue;
       const group = document.createElement("optgroup");
       group.label = (provider.name || provider.id) + (provider.has_key === false ? " — sem chave" : "");
       for (const model of models) {
-        const context = slot === "chat" || slot === "code" ? Number(model.defaults?.context_window) || 0 : 0;
+        const context = slot === "chat" || slot === "code" || slot === "help" ? Number(model.defaults?.context_window) || 0 : 0;
         group.append(new Option((model.name || model.id) + (context ? " · " + formatTokens(context) : ""), `${provider.id}::${model.id}`));
       }
       select.append(group);
@@ -313,7 +323,7 @@ function fillModelPicker() {
     // Em modo local há UM seletor: o campo «Código» esconde-se (o backend também o ignora), porque passar o
     // trabalho a um segundo modelo obrigava a rig a trocar de modelo a meio do pedido.
     const auxOnly = slot === "image" || slot === "video" || slot === "audio";
-    const hide = (local && (slot === "code" || select.options.length <= 1)) || (auxOnly && !admin);
+    const hide = slot === "help" ? false : (local && (slot === "code" || select.options.length <= 1)) || (auxOnly && !admin);
     select.closest(".model-slot")?.classList.toggle("hidden", hide);
     const chosen = select.selectedOptions[0];
     select.title = select.value ? `${chosen.parentElement.label} · ${chosen.textContent}` : select.getAttribute("aria-label") + ": por escolher";
@@ -518,4 +528,42 @@ function openAddModel(pid) {
   });
   const provider=state.providers.find(p=>p.id===pid),caps=state.kindCaps[provider?.kind];
   if(caps){for(const option of $('#m-type').options)option.disabled=!caps[option.value];if(!caps[$('#m-type').value])$('#m-type').value=Object.keys(TYPE_LABEL).find(k=>caps[k])||'chat';}
+}
+
+// Lições que o modelo guardou (0.7.41): ver e apagar.
+function renderLessons(rows) {
+  el.agLessonsCount.textContent = String(rows.length);
+  el.agLessonsList.textContent = "";
+  if (!rows.length) {
+    const empty = document.createElement("li");
+    empty.className = "hint";
+    empty.textContent = "Ainda não há lições. O modelo guarda-as quando falha e depois acerta.";
+    el.agLessonsList.appendChild(empty);
+    return;
+  }
+  for (const row of rows) {
+    const item = document.createElement("li");
+    const text = document.createElement("span");
+    const when = document.createElement("strong");
+    when.textContent = row.situacao || "";
+    text.appendChild(when);
+    text.appendChild(document.createTextNode(" → " + (row.licao || "")));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn small";
+    remove.textContent = "Apagar";
+    remove.title = "Apagar esta lição";
+    remove.addEventListener("click", async () => {
+      const res = await call("forget_lesson", row.id);
+      if (res && res.ok) renderLessons(res.lessons || []);
+    });
+    item.appendChild(text);
+    item.appendChild(remove);
+    el.agLessonsList.appendChild(item);
+  }
+}
+
+async function loadLessons() {
+  const res = await call("get_lessons");
+  if (res && res.ok) renderLessons(res.lessons || []);
 }

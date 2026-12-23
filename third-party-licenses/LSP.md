@@ -12,8 +12,26 @@ Servidores externos em `Ferramentas/_Runtime/lsp/node_modules`:
 
 Os quatro últimos foram acrescentados a 18/11/2026, com as suas dependências
 (174 pacotes npm no total, cada um com a sua licença dentro de `node_modules`).
-gopls, rust-analyzer e clangd não são distribuídos com a app: só são usados se
-o utilizador os tiver instalado.
+Desde a 0.7.42 (11/12/2026) junta-se o dockerfile-language-server-nodejs 0.15.0 —
+Red Hat/Remy Suen — MIT — https://github.com/rcjsuen/dockerfile-language-server
+(187 pacotes npm no total).
+
+Nenhum dos servidores abaixo vai dentro da app: cada um é descarregado do sítio
+oficial pela lista de ferramentas (`tools_manifest.json`, com o SHA-256 de cada
+ficheiro), para `Ferramentas/<pasta>/app`, só se o utilizador o instalar.
+
+- clangd — LLVM — Apache-2.0 com exceção LLVM — https://github.com/clangd/clangd
+- rust-analyzer — MIT ou Apache-2.0 — https://github.com/rust-lang/rust-analyzer
+- ShellCheck 0.12.0 — Vidar Holen — **GPL-3.0-or-later** — https://github.com/koalaman/shellcheck (programa à parte, chamado pelo servidor Bash; não é ligado ao código da app)
+- lua-language-server 3.19.2 — LuaLS — MIT — https://github.com/LuaLS/lua-language-server
+- marksman 2026-02-08 — Artem Pyanykh — MIT — https://github.com/artempyanykh/marksman
+- taplo 0.10.0 — Ferenc Tamás — MIT — https://github.com/tamasfe/taplo
+- OmniSharp 2.0.0 — OmniSharp/.NET Foundation — MIT — https://github.com/OmniSharp/omnisharp-roslyn
+- Eclipse JDT Language Server 1.64.0 — Eclipse Foundation — **EPL-2.0** — https://github.com/eclipse-jdtls/eclipse.jdt.ls
+- Go 1.27.5 — The Go Authors — BSD-3-Clause — https://go.dev
+- gopls 0.24.0 — The Go Authors — BSD-3-Clause — https://github.com/golang/tools — compilado no PC do utilizador a partir do código, com o Go acima; as versões e os SHA dos módulos de que depende estão em `installer/gopls/go.mod` e `go.sum` (cada módulo com a sua licença)
+
+O .NET SDK (para o C#) e o Java (para o Eclipse JDT) não são instalados pela app.
 
 As licenças originais acompanham os pacotes. O `package-lock.json` regista as
 versões e integridades npm usadas. O cliente LSP da app é código próprio; não

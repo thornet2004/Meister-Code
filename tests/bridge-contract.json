@@ -1,4 +1,15 @@
 {
+ "add_library_project": {
+  "defaults": [
+   "''",
+   "''"
+  ],
+  "params": [
+   "path",
+   "name",
+   "note"
+  ]
+ },
  "add_mcp_demo": {
   "defaults": [],
   "params": []
@@ -43,6 +54,15 @@
  "browser_state": {
   "defaults": [],
   "params": []
+ },
+ "browser_tab": {
+  "defaults": [
+   "''"
+  ],
+  "params": [
+   "action",
+   "value"
+  ]
  },
  "cancel_agent_task": {
   "defaults": [],
@@ -93,6 +113,12 @@
   "params": [
    "user_text",
    "attachments"
+  ]
+ },
+ "chat_interject": {
+  "defaults": [],
+  "params": [
+   "text"
   ]
  },
  "check_app_update": {
@@ -165,11 +191,19 @@
    "delete_files"
   ]
  },
+ "diagnose_remote_control": {
+  "defaults": [],
+  "params": []
+ },
  "disconnect_mcp_oauth": {
   "defaults": [],
   "params": [
    "server_id"
   ]
+ },
+ "discover_conversations": {
+  "defaults": [],
+  "params": []
  },
  "discover_provider_models": {
   "defaults": [],
@@ -186,6 +220,12 @@
   "params": [
    "index",
    "text"
+  ]
+ },
+ "forget_lesson": {
+  "defaults": [],
+  "params": [
+   "lesson_id"
   ]
  },
  "forget_note": {
@@ -286,6 +326,14 @@
    "path"
   ]
  },
+ "get_lessons": {
+  "defaults": [],
+  "params": []
+ },
+ "get_library": {
+  "defaults": [],
+  "params": []
+ },
  "get_mcp_presets": {
   "defaults": [],
   "params": []
@@ -383,6 +431,12 @@
   "params": [
    "operation",
    "options"
+  ]
+ },
+ "import_conversations": {
+  "defaults": [],
+  "params": [
+   "kind"
   ]
  },
  "install_mcp_component": {
@@ -484,9 +538,21 @@
    "note_id"
   ]
  },
+ "refresh_library_project": {
+  "defaults": [],
+  "params": [
+   "project_id"
+  ]
+ },
  "regenerate": {
   "defaults": [],
   "params": []
+ },
+ "remove_library_project": {
+  "defaults": [],
+  "params": [
+   "project_id"
+  ]
  },
  "remove_mcp_server": {
   "defaults": [],
@@ -587,6 +653,12 @@
    "task_id"
   ]
  },
+ "review_code_checkpoint": {
+  "defaults": [],
+  "params": [
+   "checkpoint_id"
+  ]
+ },
  "rig_gpus": {
   "defaults": [],
   "params": []
@@ -673,6 +745,15 @@
   "params": [
    "text",
    "enabled"
+  ]
+ },
+ "search_library": {
+  "defaults": [
+   "8"
+  ],
+  "params": [
+   "query",
+   "limit"
   ]
  },
  "search_messages": {
@@ -786,6 +867,18 @@
    "value"
   ]
  },
+ "set_remote_autostart": {
+  "defaults": [],
+  "params": [
+   "on"
+  ]
+ },
+ "set_remote_keep_awake": {
+  "defaults": [],
+  "params": [
+   "on"
+  ]
+ },
  "set_rig": {
   "defaults": [],
   "params": [
@@ -796,6 +889,12 @@
   "defaults": [],
   "params": [
    "data"
+  ]
+ },
+ "set_windows_startup": {
+  "defaults": [],
+  "params": [
+   "on"
   ]
  },
  "speak_text": {

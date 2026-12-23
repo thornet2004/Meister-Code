@@ -23,8 +23,13 @@
   .msg.user { align-self:flex-end; background:var(--accent); color:#fff; }
   .msg.assistant { align-self:flex-start; background:var(--panel); border:1px solid var(--line); }
   .msg.error { border-color:var(--bad); }
+  .msg a.shot { display:block; margin-top:8px; }
+  .msg a.shot img { display:block; max-width:100%; max-height:60vh; border-radius:10px; background:var(--bg); }
   .msg .steps { margin-top:8px; font-size:13px; color:var(--dim); border-top:1px solid var(--line); padding-top:6px; }
   .msg .steps .bad { color:var(--bad); }
+  .msg .steps summary { cursor:pointer; padding:4px 0; user-select:none; }
+  .msg .steps[open] summary { margin-bottom:4px; }
+  .msg .steps div { overflow-wrap:anywhere; }
   .empty { color:var(--dim); text-align:center; margin-top:30%; }
   #status { min-height:20px; padding:0 12px; font-size:13px; color:var(--dim); }
   #status.bad { color:var(--bad); }
@@ -38,17 +43,27 @@
   .card .row { display:flex; gap:8px; margin-top:12px; }
   .card .row button { flex:1; }
   .card p { color:var(--dim); font-size:14px; }
+  #attach { padding:10px 12px; }
+  #pending { display:flex; flex-wrap:wrap; gap:6px; padding:0 12px 6px; background:var(--panel); }
+  #pending:empty { display:none; }
+  .chip { display:inline-flex; align-items:center; gap:6px; max-width:100%; font-size:13px; background:var(--bg); border:1px solid var(--line); border-radius:999px; padding:4px 4px 4px 10px; }
+  .chip span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:48vw; }
+  .chip button { padding:2px 8px; border-radius:999px; font-size:13px; }
   .badge { display:inline-block; font-size:12px; padding:2px 8px; border-radius:999px; background:var(--bad); color:#fff; margin-left:6px; }
 </style>
 </head>
 <body>
   <header>
     <select id="context" aria-label="Conversa ou projeto"></select>
+    <button id="alert" title="Aviso quando o pedido acaba" aria-label="Aviso quando o pedido acaba" aria-pressed="true">🔔</button>
     <button id="new" title="Nova conversa" aria-label="Nova conversa">＋</button>
   </header>
   <main id="messages" aria-live="polite"><p class="empty">A ligar…</p></main>
   <div id="status" role="status"></div>
+  <div id="pending" aria-label="Anexos por enviar"></div>
   <footer>
+    <button id="attach" title="Anexar fotos ou ficheiros" aria-label="Anexar fotos ou ficheiros">📎</button>
+    <input id="file" type="file" multiple class="hidden" aria-hidden="true" tabindex="-1">
     <textarea id="text" rows="1" placeholder="Escreve uma mensagem…" aria-label="Mensagem"></textarea>
     <button id="send" class="primary" aria-label="Enviar">➤</button>
     <button id="stop" class="bad hidden" aria-label="Parar a resposta">■</button>

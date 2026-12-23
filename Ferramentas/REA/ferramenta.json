@@ -2,7 +2,7 @@
   "version": 1,
   "managed_by": "studio-rea-installer",
   "name": "REA",
-  "package_version": "6.8.0",
+  "package_version": "7.2.0",
   "description": "Reverse Engineer Anything: analisar aplicações, JavaScript/Electron, .NET, capturas HAR e binários. Pesquisa as operações para descobrir capacidades e pré-requisitos. Análise nativa profunda exige um motor externo compatível.",
   "source": "https://github.com/morluto/rea",
   "enabled": true,

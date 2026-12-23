@@ -47,6 +47,23 @@ const assert=require('node:assert/strict');
     assert.deepEqual(await groups('#sel-code'),[['OpenRouter',['Outro chat']]],'«Código» só lista os modelos de conversa da categoria código');
     assert.deepEqual(await groups('#sel-image'),[['OpenRouter',['Imagem']]],'um modelo que saiu do catálogo não aparece');
     assert.deepEqual(await groups('#sel-audio'),[['Provedor áudio',['Voz']]]);
+    // «Ajuda» (0.7.28): o modelo a quem o da conversa pede apoio; lista todos os de conversa e explica o que sai do PC
+    assert.equal(await page.locator('#sel-help').isVisible(),true,'#sel-help');
+    assert.deepEqual(await groups('#sel-help'),await groups('#sel-chat'));
+    assert.equal(await page.locator('#sel-help').inputValue(),'','ninguém é escolhido pela app');
+    assert.match(await page.locator('#help-hint').textContent(),/gasta créditos/);
+    // dois modos (0.7.32): por omissão o modelo de ajuda toma conta do trabalho; o limite de pedidos só aparece no modo de conselho
+    assert.equal(await page.locator('#sel-help-mode').inputValue(),'takeover');
+    assert.equal(await page.locator('#sel-help-limit').isVisible(),false,'a tomar conta não há limite de pedidos a escolher');
+    await page.selectOption('#sel-help-mode','advice');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('picker-test-preferences')||'{}').help_mode==='advice');
+    await page.waitForSelector('#sel-help-limit',{state:'visible'});
+    // o limite de pedidos de ajuda é o utilizador que escolhe, e pode ser «Sem limite» (0.7.29)
+    assert.equal(await page.locator('#sel-help-limit').inputValue(),'6','sem escolha: 6');
+    assert.equal(await page.locator('#sel-help-limit option').last().textContent(),'Sem limite');
+    await page.selectOption('#sel-help-limit','0');
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('picker-test-preferences')||'{}').help_max_calls===0);
+    assert.equal(await page.locator('#sel-help-limit').inputValue(),'0','fica escolhido depois de guardado');
     // nada é escolhido pela app: o que o utilizador não escolheu fica por escolher, e marcado
     assert.deepEqual(await page.evaluate(()=>['#sel-code','#sel-image','#sel-video','#sel-audio'].map(sel=>[document.querySelector(sel).value,document.querySelector(sel).classList.contains('unset')])),[['',true],['',true],['',true],['',true]]);
     assert.equal(await page.locator('#sel-video').isDisabled(),true,'sem modelos de vídeo, o seletor fica desligado');

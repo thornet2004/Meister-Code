@@ -18,7 +18,7 @@
     if(kind==='task'){await checked('resume_agent_task',key,input.value,useCurrent);window.dispatchEvent(new Event('agent-task-updated'));await show(kind,key);status.textContent='Tarefa retomada na mesma área isolada. Consulta o resultado na lista de tarefas.';}
     else{
      if(chatBusy)throw Error('Já existe uma conversa em execução.');host.classList.add('hidden');setBusy(true);showTyping(true);
-     try{const result=await call('resume_chat_turn',key,input.value,useCurrent);if(!result.ok)showError(result.error);}finally{showTyping(false);setBusy(false);await loadConversation();}
+     try{const result=await call('resume_chat_turn',key,input.value,useCurrent);if(!result.ok)showError(result.error);if(result.unread&&result.unread.length){el.composer.value=[...result.unread,el.composer.value.trim()].filter(Boolean).join('\n');autosize();toast('O modelo acabou antes de ler a tua última mensagem; ficou na caixa para enviares.','warning');}}finally{showTyping(false);setBusy(false);await loadConversation();}
     }
    }
    button(detail,j.unknown.length?'Retomar análise da tarefa':'Retomar trabalho',()=>resume(false));button(detail,'Retomar com modelo atual',()=>resume(true));

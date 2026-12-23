@@ -115,6 +115,30 @@ def admin_info(address: str, key: str = '') -> tuple:
         return False, ''
 
 
+def current_model(address: str, key: str = '', known=()) -> str:
+    """O modelo que a rig TEM agora (lido do /status do porteiro), entre os que esta chave alcança; '' se não se sabe.
+
+    Pela ordem: o último usado se ainda está carregado, o carregado mais recente, o «quente» e o que está a carregar.
+    Serve para a app mostrar o modelo que está na rig em vez de escolher outro e obrigar a uma troca de minutos."""
+    import requests
+    try:
+        response = requests.get(address + '/status', headers={'Authorization': 'Bearer ' + key} if key else {}, timeout=TIMEOUT)
+        data = response.json() if response.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return ''
+    if not isinstance(data, dict):
+        return ''
+    loaded = [n for n in (data.get('carregados') or []) if isinstance(n, str)]
+    use = data.get('uso') if isinstance(data.get('uso'), dict) else {}
+    last = (use.get('ultimo') or {}).get('modelo') if isinstance(use.get('ultimo'), dict) else None
+    loading = data['a_carregar'].get('nome') if isinstance(data.get('a_carregar'), dict) else None
+    hot = [n for n in (data.get('quentes') or []) if isinstance(n, str)]
+    for name in ([last] if last in loaded else []) + loaded[::-1] + hot + ([loading] if loading else []):
+        if name in known:
+            return name
+    return ''
+
+
 def is_admin(address: str, key: str = '') -> bool:
     """A chave é de administrador (dono ou amigo-admin) na rig? Lido do «admin» do /v1/models do porteiro."""
     return admin_info(address, key)[0]

@@ -103,5 +103,20 @@ class ProvidersTest(unittest.TestCase):
         failure.close=lambda:None
         with patch.object(multi.requests,'request',side_effect=[failure,Response({'data':[]})]) as request,patch.object(multi.time,'sleep'):
             multi.models(dict(kind='ollama'));self.assertEqual(request.call_count,2)
+    def test_stream_asks_for_usage_and_captures_timings(self):
+        # A rig/llama.cpp só manda usage+timings no stream se se pedir include_usage; sem isso a app ficava com 0 tokens.
+        chunks=[dict(choices=[dict(delta=dict(content='ok'))]),
+                dict(choices=[dict(delta={},finish_reason='stop')]),
+                dict(choices=[],usage={'prompt_tokens':53,'completion_tokens':8,'total_tokens':61,'prompt_tokens_details':{'cached_tokens':49}},
+                     timings={'cache_n':49,'prompt_n':4,'prompt_ms':960.0,'predicted_n':8,'predicted_ms':200.0,'draft_n':5,'draft_n_accepted':5})]
+        sent={}
+        def fake(url,**kwargs):
+            sent.update(kwargs.get('json') or {});return Response(chunks,True)
+        with patch('providers.openrouter._chat_post',side_effect=fake):
+            r=openrouter._chat_stream('http://rig/v1/chat/completions',{},dict(model='m'),lambda s:None)
+        self.assertEqual(sent.get('stream_options'),{'include_usage':True})
+        self.assertEqual(r['usage']['total_tokens'],61)
+        self.assertEqual(r['timings']['cache_n'],49)
+        self.assertEqual(r['timings']['draft_n_accepted'],5)
 
 if __name__=='__main__':unittest.main()

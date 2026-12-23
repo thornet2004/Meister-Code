@@ -22,7 +22,7 @@ function cacheEls() {
   el.sidebarSearch = $("#sidebar-search");
   el.agentBadge = $("#agent-badge");
   el.providersList = $("#providers-list");
-  el.slots = { chat: $("#sel-chat"), code: $("#sel-code"), image: $("#sel-image"), video: $("#sel-video"), audio: $("#sel-audio") };
+  el.slots = { chat: $("#sel-chat"), code: $("#sel-code"), image: $("#sel-image"), video: $("#sel-video"), audio: $("#sel-audio"), help: $("#sel-help") };
   el.chat = $("#chat");
   el.composer = $("#composer");
   el.attachments = $("#attachments");
@@ -53,6 +53,13 @@ function cacheEls() {
   el.agApproval = $("#ag-approval");
   el.agWarn = $("#ag-warn");
   el.agDangerous = $("#ag-dangerous");
+  el.agReview = $("#ag-review");
+  el.agPlan = $("#ag-plan");
+  el.agLook = $("#ag-look");
+  el.agLearn = $("#ag-learn");
+  el.agLessons = $("#ag-lessons");
+  el.agLessonsList = $("#ag-lessons-list");
+  el.agLessonsCount = $("#ag-lessons-count");
 }
 
 function bindEvents() {
@@ -106,14 +113,21 @@ function bindEvents() {
   el.agScope.addEventListener("change", onAgentChange);
   el.agApproval.addEventListener("change", onAgentChange);
   el.agDangerous.addEventListener("change", onAgentChange);
+  el.agReview.addEventListener("change", onAgentChange);
+  el.agPlan.addEventListener("change", onAgentChange);
+  el.agLook.addEventListener("change", onAgentChange);
+  el.agLearn.addEventListener("change", onAgentChange);
+  el.agLessons.addEventListener("toggle", () => { if (el.agLessons.open) loadLessons(); });
 
   $("#approval-allow").addEventListener("click", () => respondApproval("allow"));
   $("#approval-session").addEventListener("click", () => respondApproval("session"));
   $("#approval-deny").addEventListener("click", () => respondApproval("deny"));
 
   el.btnSend.addEventListener("click", send);
+  $("#btn-queue").addEventListener("click", () => ChatQueue.add());
   el.btnStop.addEventListener("click", async () => {
     el.btnStop.disabled = true;
+    ChatQueue.stopped = true;   // quem pára o pedido não quer que a fila siga sozinha
     try { await call("cancel_chat"); setStatusMessage("A interromper…"); }
     finally { el.btnStop.disabled = false; }
   });
@@ -142,6 +156,16 @@ function bindEvents() {
       if (!result.ok) { showError(result.error); field.value = state.preferences?.voice_listen_seconds ?? 8; return; }
       field.value = result.preferences?.voice_listen_seconds ?? field.value;
       state.preferences = result.preferences || state.preferences; }; }
+  $("#sel-help-mode").onchange = async () => {
+    const result = await call("set_preference", "help_mode", $("#sel-help-mode").value);
+    if (!result.ok) return showError(result.error);
+    applyState(result);
+  };
+  $("#sel-help-limit").onchange = async () => {
+    const result = await call("set_preference", "help_max_calls", parseInt($("#sel-help-limit").value, 10));
+    if (!result.ok) return showError(result.error);
+    applyState(result);
+  };
   $("#personality-select").onchange = async () => {
     const result = await call("set_preference", "personality", $("#personality-select").value);
     if (!result.ok) return showError(result.error);
@@ -303,6 +327,7 @@ function bindEvents() {
   });
   el.composer.addEventListener("keydown", (e) => {
     if (handleSlashKey(e)) return;
+    if (e.key === "Enter" && e.ctrlKey && chatBusy) { e.preventDefault(); return ChatQueue.add(); }   // a trabalhar: Ctrl+Enter põe na fila
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
   });
 
@@ -394,6 +419,11 @@ function applyTheme() {
   }
   const densitySelect = $("#density-select");
   if (densitySelect) densitySelect.value = preferences.density || "comfortable";
+  const helpMode = $("#sel-help-mode");
+  if (helpMode) helpMode.value = state.preferences.help_mode === "advice" ? "advice" : "takeover";
+  $("#help-limit-slot")?.classList.toggle("hidden", !helpMode || helpMode.value !== "advice");  // o limite só conta nos conselhos em texto
+  const helpLimit = $("#sel-help-limit");
+  if (helpLimit) helpLimit.value = String(state.preferences.help_max_calls ?? 6);
   const personality = $("#personality-select");
   if (personality) personality.value = preferences.personality || "neutra";
   const voiceTone = $("#voice-tone-select");

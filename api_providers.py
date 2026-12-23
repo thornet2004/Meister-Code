@@ -53,6 +53,8 @@ class ProvidersApi:
                         f"{_TYPE_LABEL.get(model.get('type'), model.get('type'))}, "
                         f"não {_TYPE_LABEL.get(slot, slot)}."
                     )
+                if slot == "help" and provider.get("rig"):
+                    return _err("O modelo de ajuda tem de ser de outro provedor: a rig só tem um modelo carregado de cada vez.")
                 cfg[slot] = {"provider_id": provider_id, "model_id": model_id}
                 is_rig_chat = slot == "chat" and bool(provider.get("rig"))
             else:
@@ -211,10 +213,21 @@ class ProvidersApi:
                     provider['previous'] = dict(chat=cfg.get('chat') or {}, agent_models=preferences.get('agent_models') or {})
                 current = cfg.get('chat') or {}
                 keep = current.get('provider_id') == provider['id'] and any(m['id'] == current.get('model_id') for m in provider['models'])
-                if not keep:  # mantém o modelo da rig que já estava escolhido; senão, o primeiro
-                    cfg['chat'] = {'provider_id': provider['id'], 'model_id': provider['models'][0]['id']}
+                if not keep:
+                    # Mantém o modelo da rig que já estava escolhido. Sem escolha válida (acabou de se ligar o modo local, ou
+                    # voltou-se a ligar depois de uma falha), NÃO se escolhe o primeiro da lista: a 07/12/2026 isso pôs a app do
+                    # user no qwen3.8-27b com outro modelo carregado na rig, que teve de trocar de modelo (minutos) e recusou as
+                    # imagens da conversa. Mostra-se o que a rig TEM carregado; senão o último usado nesta app; só no fim o primeiro.
+                    known = [m['id'] for m in provider['models']]
+                    chosen = rig.current_model(address, key, known) if provider.get('gateway') else ''
+                    if not chosen and provider.get('last_chat') in known:
+                        chosen = provider['last_chat']
+                    cfg['chat'] = {'provider_id': provider['id'], 'model_id': chosen or known[0]}
                 preferences['agent_models'] = {}
             else:  # modo online: nada pode ficar a apontar para a rig, e repõe-se o que estava antes
+                leaving = cfg.get('chat') or {}
+                if leaving.get('provider_id') == provider['id'] and leaving.get('model_id'):
+                    provider['last_chat'] = leaving['model_id']  # para voltar ao mesmo modelo quando o modo local se ligar outra vez
                 for slot in MODEL_SLOTS:
                     if (cfg.get(slot) or {}).get('provider_id') == provider['id']:
                         cfg[slot] = {}

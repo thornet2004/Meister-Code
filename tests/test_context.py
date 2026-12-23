@@ -296,7 +296,7 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(chat_messages._has_images(out2))  # e a imagem fica (não se perdeu)
 
     def test_new_install_agent_can_write_and_off_is_explained(self):
-        self.assertEqual(config.default_config()['preferences']['agent'], dict(enabled=True, scope='computer', approval='writes', confirm_dangerous=True))
+        self.assertEqual(config.default_config()['preferences']['agent'], dict(enabled=True, scope='computer', approval='writes', confirm_dangerous=True, final_review=True, plan_first=True, look_first=True, learn=True))
         cfg = config.default_config()
         ctx = self.app._agent_context(cfg)
         self.assertTrue(ctx['on']);self.assertEqual(ctx['off_reason'], '')
@@ -319,6 +319,12 @@ class ContextTests(unittest.TestCase):
         self.assertIn('caminho completo que a ferramenta devolveu', system)
         off = api._build_model_messages([dict(role='user', text='grava')], dict(on=False, off_reason='disabled'), [])[0]['content']
         self.assertIn('Nunca digas que gravaste', off)
+
+    def test_model_gets_the_reverse_engineering_method(self):
+        system = api._build_model_messages([dict(role='user', text='engenharia inversa')], dict(on=True, scope='computer', base=str(Path.cwd()), profile='build'), [])[0]['content']
+        self.assertIn('engenharia inversa', system)
+        self.assertIn('no fim do', system)  # procurar o campo de verificação no fim do ficheiro
+        self.assertIn('reproduz TODOS os exemplos', system)  # confirmar a fórmula contra os exemplos dados
 
     def test_personality_changes_only_the_tone_of_the_prompt(self):
         import chat_messages

@@ -28,6 +28,7 @@ class FakeApi:
         self.conversations = {'c1': [dict(role='user', text='olá', media=[], files=[]), dict(role='assistant', text='Olá! <b>não é HTML</b>', steps=[dict(title='ler_ficheiro', ok=True, body='segredo')],
                                                                                            media=[dict(path='C:/Users/alguem/imagem.png', type='image')], files=[])], 'c2': []}
         self.approvals = {}
+        self.received = []
         self.cancelled = threading.Event()
         self.remote = None
 
@@ -70,9 +71,10 @@ class FakeApi:
             record['event'].set()
         return dict(ok=True)
 
-    def chat(self, text, _attachments):
+    def chat(self, text, attachments):
         conversation = self.conversations[self.active]
-        conversation.append(dict(role='user', text=text, media=[], files=[]))
+        self.received = list(attachments or [])  # o que chegou do telemóvel, para os ensaios
+        conversation.append(dict(role='user', text=text, media=[], files=[dict(name=item['name']) for item in self.received]))
         if 'falha' in text:
             return dict(ok=False, error='O provedor recusou.')
         self.cancelled.clear()
@@ -112,5 +114,18 @@ if __name__ == '__main__':
     for line in sys.stdin:  # cada linha pede o código atual (muda depois de cada emparelhamento); «fim» termina
         if line.strip() == 'fim':
             break
+        if line.strip() == 'imagem':  # o «modelo» gera uma imagem verdadeira e uma que já foi apagada; a página é avisada para recarregar
+            from PIL import Image
+            shot = Path(tempfile.mkdtemp()) / 'captura do jogo.png'
+            Image.new('RGB', (2400, 1200), (40, 160, 90)).save(shot)
+            _api.conversations[_api.active].append(dict(role='assistant', text='Aqui está a captura.', steps=[], files=[],
+                                                        media=[dict(path=str(shot), type='image'), dict(path=str(shot) + '.apagada.png', type='image')]))
+            _remote.hub.publish('changed')
+            print(json.dumps(dict(ok=True)), flush=True)
+            continue
+        if line.strip() == 'anexos':  # o que chegou com a última mensagem: nome, tipo e tamanho em bytes
+            import base64
+            print(json.dumps(dict(files=[[item['name'], item['mime'], len(base64.b64decode(item['b64']))] for item in _api.received])), flush=True)
+            continue
         print(json.dumps(dict(code=_remote.status()['code'])), flush=True)
     _remote.stop()

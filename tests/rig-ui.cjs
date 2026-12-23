@@ -94,6 +94,10 @@ const assert=require('node:assert/strict');
     await page.evaluate(()=>{document.querySelector('#settings-modal').classList.add('hidden');});
     assert.deepEqual(await page.evaluate(()=>['chat','code','image','video','audio'].map(slot=>document.querySelector('#sel-'+slot).closest('.model-slot').classList.contains('hidden'))),[false,true,true,true,true]);
     assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#sel-code optgroup, #sel-image optgroup')].map(g=>g.label)),['Meister Chat'],'nenhum modelo online à vista');
+    // «Ajuda» (0.7.28) é a excepção: em modo local continua à vista e lista os modelos ONLINE, nunca os da rig
+    assert.equal(await page.evaluate(()=>document.querySelector('#sel-help').closest('.model-slot').classList.contains('hidden')),false);
+    const helpGroups=await page.evaluate(()=>[...document.querySelectorAll('#sel-help optgroup')].map(g=>g.label));
+    assert.ok(helpGroups.length>0 && !helpGroups.includes('Meister Chat'),'ajuda: '+JSON.stringify(helpGroups));
     // um só seletor, «Modelo», com a especialidade de cada modelo da rig por baixo (pedido do user, 30/11/2026)
     assert.equal(await page.textContent('#chat-slot-label'),'🧠 Modelo');
     assert.deepEqual(await page.evaluate(()=>[document.querySelector('#models-hint').classList.contains('hidden'),document.querySelector('#models-hint-local').classList.contains('hidden')]),[true,false]);

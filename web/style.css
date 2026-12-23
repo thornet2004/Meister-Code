@@ -165,7 +165,15 @@ code {
 .browser-resizer:hover::after, body.resizing .browser-resizer::after { background: var(--accent); }
 @media (max-width: 760px) { .browser-resizer { display: none; } }
 .browser-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-#browser-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+#browser-title { display: none; }  /* o título vive agora na aba */
+.browser-head { gap: 6px; padding: 6px 8px; }
+.browser-tabs { flex: 1; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.browser-tabs::-webkit-scrollbar { display: none; }
+.browser-tab { flex: 0 1 170px; min-width: 70px; display: flex; align-items: center; border: 1px solid var(--border); border-radius: 8px; background: transparent; opacity: .7; }
+.browser-tab.active { opacity: 1; background: var(--bg-soft, rgba(127,127,127,.14)); border-color: var(--accent, var(--border)); }
+.browser-tab-label { flex: 1; min-width: 0; padding: 5px 4px 5px 9px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.browser-tab-close { flex: none; padding: 2px 7px 3px; border: 0; background: none; color: inherit; font-size: 14px; line-height: 1; cursor: pointer; opacity: .6; border-radius: 6px; }
+.browser-tab-close:hover { opacity: 1; background: rgba(127,127,127,.25); }
 .browser-nav { display: flex; align-items: center; gap: 3px; padding: 7px; border-bottom: 1px solid var(--border); }
 .browser-nav .btn { padding: 5px 6px; }
 #browser-url { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-size: 12px; }
@@ -691,6 +699,14 @@ select { cursor: pointer; }
 @keyframes voice-pulse { 50% { box-shadow:0 0 0 6px rgba(192,57,43,.25); } }
 .remote-urls { margin:4px 0 10px 18px; padding:0; }
 .remote-urls li { font-family:ui-monospace,Consolas,monospace; font-size:14px; user-select:all; }
+.remote-auto { display:flex; align-items:center; gap:8px; margin:2px 0 10px; font-size:13px; cursor:pointer; }
+.remote-auto input { width:auto; flex:none; margin:0; }
+.remote-diagnosis { display:flex; align-items:center; gap:10px; margin:0 0 10px; flex-wrap:wrap; }
+.remote-checks { list-style:none; margin:0 0 12px; padding:10px 12px; border:1px solid var(--border-soft); border-radius:var(--r-md); background:var(--bg-elev-2); display:flex; flex-direction:column; gap:6px; font-size:12.5px; line-height:1.45; }
+.remote-checks li span { font-weight:700; }
+.remote-checks .check-ok span { color:#3fb950; }
+.remote-checks .check-warn span { color:#d29922; }
+.remote-checks .check-bad span { color:#f85149; }
 .remote-code { font-family:ui-monospace,Consolas,monospace; font-size:28px; letter-spacing:3px; font-weight:700; margin:4px 0 10px; user-select:all; }
 
 /* Escolha entre provedores online e a rig local: o lado que não está em uso fica apagado e sem ação. */
@@ -846,9 +862,17 @@ body.chat-empty .composer-hints { display: flex; flex-wrap: wrap; justify-conten
 .composer-hints kbd { background: var(--bg-elev); border: 1px solid var(--border-soft);
   border-radius: 5px; padding: 1px 6px; font-family: var(--font-mono); font-size: 10px; color: var(--text-dim); }
 
+/* Botão «ir para o fim da conversa» (chat-scroll.js): ao centro, por cima da caixa de mensagem. */
+.chat-to-end { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; width: 34px; height: 34px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--border-soft); background: var(--bg-elev); color: var(--text);
+  font-size: 16px; line-height: 1; cursor: pointer; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); opacity: .92; }
+.chat-to-end:hover { opacity: 1; border-color: var(--text-dim); }
+.chat-to-end.hidden { display: none; }
+
 /* No ecrã inicial a barra fica mínima: só modo + anexar + enviar. */
 body.chat-empty #btn-agent-workspace,
 body.chat-empty #btn-knowledge,
+body.chat-empty #btn-library,
 body.chat-empty #btn-project-context,
 body.chat-empty #btn-workspace-operations,
 body.chat-empty #agent-badge { display: none; }
@@ -856,3 +880,30 @@ body.chat-empty #agent-badge { display: none; }
 /* "Modelos ativos" nas Configurações: campos etiquetados que quebram linha (até 5 no modo admin). */
 #models-section .model-slots { display: flex; flex-wrap: wrap; gap: 14px 16px; }
 #models-section .model-slot { flex: 1 1 190px; min-width: 190px; }
+#models-section .model-help { display: flex; flex-wrap: wrap; gap: 14px 16px; margin-top: 14px; }
+#models-section .model-help .model-slot { flex: 0 1 320px; }
+#models-section .model-help .model-slot + .model-slot { flex: 0 1 200px; min-width: 170px; }
+
+/* mensagem enviada enquanto o modelo trabalha (0.7.39) */
+.msg.interjected .bubble { border-left: 3px solid var(--accent, #6aa9ff); opacity: .92; }
+.msg.interjected .role::after { content: " · a meio do trabalho"; font-weight: 400; opacity: .7; }
+
+/* Lições guardadas pelo modelo (Configurações → Agente) */
+.lessons { margin: 6px 0 10px; }
+.lessons summary { cursor: pointer; }
+.lessons-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.lessons-list li { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; font-size: 13px; }
+.lessons-list li span { min-width: 0; overflow-wrap: anywhere; }
+
+/* Fila de pedidos (0.7.45) */
+.chat-queue { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--border, #2b3445); border-radius: 10px; background: var(--panel-2, rgba(255,255,255,.03)); max-height: 180px; overflow-y: auto; }
+.chat-queue.hidden { display: none; }
+.chat-queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; opacity: .8; }
+.chat-queue-item { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.chat-queue-order { opacity: .6; min-width: 1.6em; text-align: right; }
+.chat-queue-text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Segunda opinião do modelo de ajuda (0.7.47) */
+.code-opinion { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--border, #2b3445); border-left: 3px solid var(--accent, #6aa9ff); border-radius: 8px; }
+.code-opinion h4 { margin: 0 0 6px; }
+.code-opinion pre { white-space: pre-wrap; max-height: 420px; overflow-y: auto; }

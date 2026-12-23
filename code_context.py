@@ -29,7 +29,7 @@ def symbols(path,text):
     return found
 
 class CodeIndex:
-    def __init__(self,meta,root):self.root=Path(root).resolve();self.path=Path(meta)/'code-context.sqlite'
+    def __init__(self,meta,root,skip=None):self.root=Path(root).resolve();self.path=Path(meta)/'code-context.sqlite';self.skip=skip  # skip(rel): fica de fora do índice
     def connect(self):
         self.path.parent.mkdir(parents=True,exist_ok=True);db=sqlite3.connect(self.path,timeout=15)
         db.row_factory=sqlite3.Row
@@ -46,6 +46,7 @@ class CodeIndex:
             for n,(p,rel) in enumerate(files(self.root)):
                 if n>=10000:truncated=True;break
                 if own and rel.split('/')[0] in APP_DATA:continue
+                if self.skip and self.skip(rel):continue
                 if p.name.startswith('.env') or p.name in ('credentials.json','secrets.json') or (p.suffix.lower() not in CODE_EXTENSIONS|{'.md','.txt'} and p.name not in ('Makefile','Dockerfile')):continue
                 stat=p.stat()
                 if stat.st_size>1024*1024 or stat.st_size>budget:skipped.append(rel);continue

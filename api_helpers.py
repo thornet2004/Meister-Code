@@ -27,12 +27,12 @@ import providers
 MODEL_TYPES = ("chat", "image", "video", "audio")
 # Seletores da barra de modelos: um por coisa. «code» é um modelo de conversa escolhido para programar (pedido do user,
 # 24/11/2026: «quero distinguir chat com código»); os outros coincidem com o tipo do modelo.
-MODEL_SLOTS = ("chat", "code", "image", "video", "audio")
-_TYPE_LABEL = {"chat": "chat", "code": "código", "image": "imagem", "video": "vídeo", "audio": "áudio"}
+MODEL_SLOTS = ("chat", "code", "image", "video", "audio", "help")
+_TYPE_LABEL = {"chat": "chat", "code": "código", "image": "imagem", "video": "vídeo", "audio": "áudio", "help": "ajuda"}
 
 
 def _slot_type(slot: str) -> str:
-    return "chat" if slot == "code" else slot
+    return "chat" if slot in ("code", "help") else slot
 
 
 def _local_mode(cfg: dict) -> bool:

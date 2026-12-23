@@ -29,9 +29,36 @@ class CodeApi:
             store=Checkpoints(meta)
             recover_snapshots(meta)
             store.recover_abandoned()
-            return _ok(checkpoints=store.list(),checkpoint=store.preview(checkpoint_id) if checkpoint_id else None,
+            return _ok(checkpoints=store.list(),checkpoint=store.preview(checkpoint_id) if checkpoint_id else None,help=self._review_model(config.load_config())[2],
                        lsp=self._lsp.status(),workspace=str(workspace),coverage='Edições diretas e snapshots de comandos/MCP no workspace. Exclui dependências, .git, dados da app e alterações fora do workspace; limites indicados em cada snapshot.')
         except Exception as exc:return _err(str(exc))
+
+    @staticmethod
+    def _review_model(cfg):
+        """(provedor, modelo, nome a mostrar) do modelo de ajuda, ou (None, None, '') se não houver nenhum escolhido."""
+        import help_model
+        provider, model = help_model.resolve(cfg)
+        if model is None:
+            return None, None, ''
+        return provider, model, (model.get('name') or model['id']) + ' · ' + (provider.get('name') or provider['id'])
+
+    def review_code_checkpoint(self, checkpoint_id: str) -> dict:
+        """Segunda opinião do modelo de ajuda sobre as alterações de um pedido. Só quando o utilizador carrega no botão:
+        as diferenças saem do PC para o provedor desse modelo e o pedido gasta créditos."""
+        try:
+            import help_model
+            cfg = config.load_config()
+            provider, model, label = self._review_model(cfg)
+            if model is None:
+                return _err('Escolhe primeiro um modelo de ajuda em Configurações (não pode ser um modelo da rig).')
+            meta, _workspace = config.resolve_context(cfg)
+            checkpoint = Checkpoints(meta).preview(str(checkpoint_id))
+            result = help_model.review(provider, model, str(checkpoint.get('title') or ''), checkpoint['files'])
+            usage = result.get('usage') or {}
+            payload = dict(text=result['texto'], model=label, sent=result['enviados'], left=result['fora'], tokens=int(usage.get('total_tokens') or 0))
+            return _ok(**payload) if result['ok'] else {**_err(result['texto']), 'left': result['fora']}
+        except Exception as exc:  # noqa: BLE001 — sem chave, sem rede, sem créditos, checkpoint apagado
+            return _err(str(exc)[:400])
 
     def restore_code_checkpoint(self, checkpoint_id: str, redo: bool = False) -> dict:
         try:
@@ -77,7 +104,7 @@ class CodeApi:
                 if standalone:store.finish(key)
         diagnostics=[]
         for path,_,after in updates[:5]:
-            if after is not None and Path(path).suffix.lower() in self._lsp.installed_extensions():
+            if after is not None and (Path(path).suffix.lower() in self._lsp.installed_extensions() or Path(path).name.lower() in self._lsp.installed_names()):
                 try:diagnostics.append(self._lsp.diagnose(ctx['base'],path,timeout=8))
                 except Exception as exc:diagnostics.append(dict(path=str(path),status='error',message=str(exc),diagnostics=[]))
         return dict(checkpoint_id=key,files=[dict(path=str(p),sha256=file_digest(a)) for p,b,a in updates],diagnostics=diagnostics)
@@ -191,6 +218,168 @@ class CodeApi:
         steps.append({"kind": "read", "title": f"👁 {_rel(target, agent_ctx)}", "body": f"{len(text)} chars", "ok": True})
         instructions=project_guidance.rules(agent_ctx.get('_guidance_root') or agent_ctx['base'],target)
         return f"Conteúdo de {_rel(target, agent_ctx)} (sha256={file_digest(data)}):\n{shown}"+('\nInstruções locais aplicáveis:\n'+json.dumps(instructions,ensure_ascii=False) if instructions else '')
+
+    def _agent_sprites(self, name, args, agent_ctx, steps) -> str:
+        """sprites_cortar (folha → quadros) e sprites_juntar (quadros → folha). Só criam ficheiros novos, dentro do âmbito do agente."""
+        import sprite_tools
+        title = "✂ " + name
+
+        def shown(path):
+            return _rel(str(path), agent_ctx).replace("\\", "/")   # o modelo copia estes caminhos para o código: barras para a frente
+        try:
+            def inside(value):
+                target, err = _resolve_in_scope(str(value), agent_ctx)
+                if err:
+                    raise ValueError(err)
+                return Path(target)
+            replace = bool(args.get("substituir"))
+            if name == "sprites_cortar":
+                source = inside(args.get("caminho") or "")
+                if not source.is_file():
+                    raise ValueError("Não é um ficheiro: " + str(source))
+                folder = inside(args.get("pasta")) if args.get("pasta") else source.with_name(source.stem + "_quadros")
+                inside(folder)
+                if not self._approve("write", "Cortar uma folha de sprites", "%s → %s" % (shown(source), shown(folder)), agent_ctx):
+                    steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
+                    return "Ação recusada pelo utilizador: cortar " + shown(source) + "."
+                done = sprite_tools.cut(source, folder, args.get("colunas"), args.get("linhas"), args.get("largura"), args.get("altura"), replace)
+                first = shown(done["files"][0]) if done["files"] else ""
+                text = ("Folha %s (%d×%d) cortada em %d×%d: %d quadro(s) de %d×%d píxeis em %s%s." % (
+                    shown(source), done["sheet"][0], done["sheet"][1], done["columns"], done["rows"], len(done["files"]), done["width"], done["height"],
+                    shown(folder), (", de %s a %s" % (Path(first).name, done["files"][-1].name)) if done["files"] else ""))
+                if done["empty"]:
+                    text += " %d célula(s) vazia(s) não foram escritas." % done["empty"]
+                if any(done["leftover"]):
+                    text += " ATENÇÃO: sobraram %d×%d píxeis fora da grelha — confirma se a grelha está certa (vê um quadro com ver_imagem)." % done["leftover"]
+            else:
+                output = inside(args.get("saida") or "")
+                if args.get("ficheiros"):
+                    sources = [inside(item) for item in args["ficheiros"]]
+                elif args.get("pasta"):
+                    folder = inside(args["pasta"])
+                    if not folder.is_dir():
+                        raise ValueError("A pasta não existe: " + str(folder))
+                    sources = sorted(item for item in folder.iterdir() if item.is_file() and item.suffix.lower() in sprite_tools.FORMATS and item != output)
+                else:
+                    raise ValueError("Indica «ficheiros» ou «pasta».")
+                if not self._approve("write", "Juntar imagens numa folha de sprites", "%d imagens → %s" % (len(sources), shown(output)), agent_ctx):
+                    steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
+                    return "Ação recusada pelo utilizador: escrever " + shown(output) + "."
+                done = sprite_tools.join(sources, output, args.get("colunas"), str(args.get("alinhar") or "centro"), replace)
+                text = ("Folha %s criada: %d quadros em %d×%d, cada célula com %d×%d píxeis (folha de %d×%d)." % (
+                    shown(output), done["frames"], done["columns"], done["rows"], done["width"], done["height"], done["sheet"][0], done["sheet"][1]))
+                if done["uneven"]:
+                    text += " As imagens tinham tamanhos diferentes: cada uma ficou %s da sua célula." % ("em baixo, ao centro," if args.get("alinhar") == "baixo" else "ao centro")
+        except Exception as exc:  # noqa: BLE001
+            steps.append({"kind": "write", "title": title, "body": str(exc)[:400], "ok": False})
+            return "Erro em %s: %s" % (name, exc)
+        agent_ctx["_workspace_changed"] = True
+        steps.append({"kind": "write", "title": title, "body": text[:600], "ok": True})
+        return text
+
+    def _agent_binary(self, name, args, agent_ctx, steps, meta_dir=None) -> str:
+        """binario_ver (cabeçalho, hex, textos, procurar, notas), binario_alterar (trocar bytes, com cópia do original) e binario_anotar (caderno)."""
+        import binary_tools
+        import project_library
+        caminho = args.get("caminho", "")
+        target, err = _resolve_in_scope(caminho, agent_ctx)
+        action = "alterar" if name == "binario_alterar" else "anotar" if name == "binario_anotar" else str(args.get("acao") or "info")
+        title = "⬡ %s · %s" % (action, _rel(target, agent_ctx) if not err else str(caminho))
+        try:
+            if err:
+                raise ValueError(err)
+            path = Path(target)
+            if not path.is_file():
+                raise ValueError("Não é um ficheiro: " + str(target))
+            if project_library.is_secret(path):
+                raise ValueError("Esse ficheiro parece guardar segredos; não o mostro.")
+            if name == "binario_alterar":
+                detail = "%s\noffset %s: «%s» → «%s»" % (_rel(target, agent_ctx), args.get("offset"), args.get("esperado"), args.get("hex"))
+                binary_tools.parse_hex(args.get("hex")), binary_tools.parse_hex(args.get("esperado")), binary_tools.number(args.get("offset"))
+                if not self._approve("write", "Alterar bytes de um ficheiro", detail, agent_ctx):
+                    steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
+                    return "Ação recusada pelo utilizador: alterar bytes de " + _rel(target, agent_ctx) + "."
+                result = binary_tools.patch(path, args.get("offset"), args.get("hex"), args.get("esperado"))
+                if meta_dir:
+                    binary_tools.log_patch(meta_dir, path, result)   # o caderno do binário regista sozinho o que foi alterado
+            elif action == "anotar":
+                if not meta_dir:
+                    raise ValueError("Sem pasta de projecto não há onde guardar o caderno.")
+                result = binary_tools.annotate(meta_dir, path, args.get("nota"), args.get("offset"), args.get("nome"), args.get("apagar"))
+            elif action == "notas":
+                result = binary_tools.summary(binary_tools.notebook(meta_dir, path)) if meta_dir else dict(notas=[])
+            elif action == "info":
+                result = binary_tools.info(path)
+                book = binary_tools.notebook(meta_dir, path) if meta_dir else None
+                if book and (book["notas"] or book["alteracoes"]):   # trabalho de outra conversa: aparece logo ao identificar o ficheiro
+                    result["caderno"] = binary_tools.summary(book, 30, 15)
+            elif action == "hex":
+                result = binary_tools.hexdump(path, args.get("offset"), args.get("tamanho"))
+            elif action == "textos":
+                result = binary_tools.strings(path, args.get("minimo"), args.get("texto"), args.get("offset"), args.get("limite"))
+            elif action == "procurar":
+                result = binary_tools.find(path, args.get("hex"), args.get("texto"), args.get("offset"), args.get("limite"))
+            else:
+                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar ou notas.")
+        except (ValueError, OSError) as exc:
+            steps.append({"kind": "write" if name == "binario_alterar" else "read", "title": title, "body": str(exc), "ok": False})
+            return "Erro em %s: %s" % (name, exc)
+        text = result.pop("hex") if action == "hex" else ""
+        encoded = json.dumps(result, ensure_ascii=False)
+        steps.append({"kind": "write" if name == "binario_alterar" else "memory" if name == "binario_anotar" else "read", "title": title, "body": (text or encoded)[:1500], "ok": True})
+        return encoded + ("\n" + text if text else "")
+
+    def _agent_read_document(self, caminho, pagina, agent_ctx, steps) -> str:
+        """Texto de um PDF ou Word da pasta do projecto, por partes."""
+        import document_reader
+        import project_library
+        target, err = _resolve_in_scope(caminho, agent_ctx)
+        title = "📄 " + (_rel(target, agent_ctx) if not err else str(caminho))
+        try:
+            if err:
+                raise ValueError(err)
+            path = Path(target)
+            if not path.is_file():
+                raise ValueError("Não é um ficheiro: " + str(target))
+            if project_library.is_secret(path):
+                raise ValueError("Esse ficheiro parece guardar segredos; não o mostro.")
+            doc = document_reader.read(path, pagina)
+        except (ValueError, OSError) as exc:
+            steps.append({"kind": "read", "title": title, "body": str(exc), "ok": False})
+            return "Erro em ler_documento: " + str(exc)
+        unit = "páginas" if doc["tipo"] == "PDF" else "partes"
+        steps.append({"kind": "read", "title": title, "body": "%s %d a %d de %d" % (unit, doc["de"], doc["ate"], doc["paginas"]), "ok": True})
+        tail = ("\n\n[Continua: chama ler_documento com pagina=%d.]" % doc["seguinte"] if doc["seguinte"] else "\n\n[Fim do documento.]") + \
+               ("\n[Destas, %d %s não têm texto (imagens ou digitalizadas).]" % (doc["vazias"], unit) if doc["vazias"] else "")
+        return "Texto de %s (%s, %s %d a %d de %d):\n%s%s" % (_rel(target, agent_ctx), doc["tipo"], unit, doc["de"], doc["ate"], doc["paginas"], doc["texto"], tail)
+
+    def _agent_view_image(self, caminho, agent_ctx, steps, zone=None) -> str:
+        """Mostra ao modelo uma imagem da pasta do projecto. A imagem segue numa mensagem à parte, no fim da ronda."""
+        import browser_view
+        import project_images
+        import project_library
+        target, err = _resolve_in_scope(caminho, agent_ctx)
+        title = "🖼 " + (_rel(target, agent_ctx) if not err else str(caminho))
+        try:
+            if err:
+                raise ValueError(err)
+            if not browser_view.can_see(agent_ctx):
+                raise ValueError("O modelo em uso não lê imagens, por isso não pode ver este ficheiro. O utilizador tem de escolher um modelo que leia imagens.")
+            path = Path(target)
+            if not path.is_file():
+                raise ValueError("Não é um ficheiro: " + str(target))
+            if project_library.is_secret(path):
+                raise ValueError("Esse ficheiro parece guardar segredos; não o mostro.")
+            if len(agent_ctx.get("_seen_images") or []) >= browser_view.KEEP_IMAGES:
+                raise ValueError("Já pediste %d imagens nesta ronda; vê essas primeiro e pede as outras a seguir." % browser_view.KEEP_IMAGES)
+            shown = project_images.load(path, zone)
+        except (ValueError, OSError) as exc:
+            steps.append({"kind": "read", "title": title, "body": str(exc), "ok": False})
+            return "Erro em ver_imagem: " + str(exc)
+        name = _rel(target, agent_ctx)
+        agent_ctx.setdefault("_seen_images", []).append((shown, name, " no ficheiro; vês só a zona x=%d, y=%d, %d×%d, ampliada" % shown["zone"]) if shown.get("zone") else (shown, name))
+        steps.append({"kind": "read", "title": title, "body": "%d×%d píxeis" % tuple(shown["original"]), "ok": True})
+        return project_images.describe(shown, name)
 
     def _agent_write(self, caminho, conteudo, agent_ctx, steps) -> str:
         target, err = _resolve_in_scope(caminho, agent_ctx)

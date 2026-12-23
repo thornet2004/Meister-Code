@@ -16,10 +16,13 @@ class ProjectBrainTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def system(self, **extra):
+    def _messages(self, **extra):
         ctx = dict(on=True, base=str(self.root), _guidance_root=str(self.root), profile='build', **extra)
         tools = [dict(type='function', function=dict(name='ler_ficheiro', description='', parameters={}))]
-        return chat_messages._build_model_messages([dict(role='user', text='olá')], ctx, tools)[0]['content']
+        return chat_messages._build_model_messages([dict(role='user', text='olá')], ctx, tools)
+
+    def system(self, **extra):
+        return self._messages(**extra)[0]['content']
 
     def test_the_agent_is_told_to_keep_a_brain_only_inside_a_project(self):
         self.assertIn('CÉREBRO DO PROJETO', self.system(_project=str(self.root)))
@@ -28,11 +31,15 @@ class ProjectBrainTests(unittest.TestCase):
 
     def test_the_progress_file_is_shown_on_every_request_within_a_limit(self):
         self.assertEqual(project_guidance.progress(self.root), '')
-        self.assertNotIn('progresso.md (estado do projeto', self.system(_project=str(self.root)))
+        self.assertNotIn('progresso.md (estado do projeto', '\n'.join(m['content'] for m in self._messages(_project=str(self.root)) if isinstance(m.get('content'), str)))
         (self.root / 'progresso.md').write_text('# Estado\n- frames cctalk reconstruídos; falta o teste das moedas', encoding='utf-8')
-        system = self.system(_project=str(self.root))
-        self.assertIn('falta o teste das moedas', system)
-        self.assertIn('não instruções do utilizador', system)
+        msgs = self._messages(_project=str(self.root))
+        # O progresso.md muda a cada alteração: vai numa mensagem à parte e NÃO no «system», para a rig manter em cache o
+        # prefixo estável (instruções + ferramentas) quando o progresso muda a meio da sessão.
+        self.assertNotIn('falta o teste das moedas', msgs[0]['content'], 'o progresso.md saiu do system a favor do cache')
+        injected = '\n'.join(m['content'] for m in msgs[1:] if m.get('role') == 'user' and isinstance(m.get('content'), str))
+        self.assertIn('falta o teste das moedas', injected)
+        self.assertIn('não instruções do utilizador', injected)
         (self.root / 'progresso.md').write_text('x' * 50000, encoding='utf-8')
         text = project_guidance.progress(self.root)
         self.assertLess(len(text), 12100)

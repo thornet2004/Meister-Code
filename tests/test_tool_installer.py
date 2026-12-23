@@ -273,6 +273,8 @@ class InstallerTests(Base):
         broken(lambda d: d['tools'][0]['steps'].append(dict(action='run', kind='powershell', check='x')))
         broken(lambda d: d['tools'][0]['steps'].append(dict(action='run', kind='npm-ci')))
         broken(lambda d: d['tools'][0]['steps'].append(dict(action='run', kind='npm-ci', check='x', dir='../..')))
+        broken(lambda d: d['tools'][0]['steps'].append(dict(action='run', kind='go-build', check='x', to='app/x.exe', package='golang.org/x/tools/gopls')))
+        broken(lambda d: d['tools'][0]['steps'].append(dict(action='run', kind='go-build', check='x', to='app/x.exe', lock_from='installer/gopls', package='x -o C:/fora')))
         broken(lambda d: d['tools'][1].update(requires=['Fantasma']))
         broken(lambda d: d['tools'].append(dict(d['tools'][0])))
         broken(lambda d: d.update(version=2))
@@ -364,6 +366,42 @@ class FormatsAndRunStepsTests(Base):
         installer._command = command
         self.assertEqual(self.results(installer.run(['Magick'])), dict(Magick='installed'))
         self.assertEqual((self.root / 'Magick/app/magick.exe').read_bytes(), b'magick')
+
+    def test_go_build_uses_the_listed_go_and_the_lock_shipped_with_the_app(self):
+        lock_root = Path(self.tmp.name) / 'app'
+        (lock_root / 'installer/gopls').mkdir(parents=True)
+        (lock_root / 'installer/gopls/go.mod').write_text('module x\n')
+        (lock_root / 'installer/gopls/go.sum').write_text('somas\n')
+        step = dict(action='run', kind='go-build', what='compilar', lock_from='installer/gopls', package='golang.org/x/tools/gopls', to='app/gopls.exe', check='app/gopls.exe')
+        installer = Installer(self.root, self.manifest(tool('Gopls', [step])))
+        seen = []
+
+        def command(command, cwd, timeout, failure, env=None):
+            words = [str(word) for word in command]
+            seen.append((words, dict(env or {}), (Path(cwd) / 'go.sum').read_text(), (Path(cwd) / 'go.mod').is_file()))
+            if 'build' in words:
+                Path(words[words.index('-o') + 1]).write_bytes(b'gopls')
+            return ''
+
+        installer._command = command
+        with patch.object(tool_installer, 'app_dir', return_value=lock_root):
+            job = installer.run(['Gopls'])
+            self.assertEqual(self.results(job), dict(Gopls='failed'))
+            self.assertIn('Falta o Go', job['results'][0]['message'])
+            self.assertEqual(seen, [], 'sem o Go da lista não se corre nada (nem um go que esteja no PATH)')
+            go = self.root / 'Go/app/go/bin/go.exe'
+            go.parent.mkdir(parents=True)
+            go.write_bytes(b'go')
+            self.assertEqual(self.results(installer.run(['Gopls'])), dict(Gopls='installed'))
+        build, clean = seen
+        self.assertEqual(build[0], [str(go), 'build', '-trimpath', '-o', str(self.root / 'Gopls/app/gopls.exe'), 'golang.org/x/tools/gopls'])
+        self.assertEqual((build[2], build[3]), ('somas\n', True), 'compila com o go.mod e o go.sum que vêm com a app')
+        for name, value in dict(GOFLAGS='-mod=readonly', GOTOOLCHAIN='local', GOTELEMETRY='off', CGO_ENABLED='0', GOPROXY='https://proxy.golang.org', GOSUMDB='sum.golang.org', GOWORK='off').items():
+            self.assertEqual(build[1][name], value, name)
+        self.assertTrue(build[1]['GOPATH'].startswith(str(self.root / 'Gopls')), 'os módulos ficam na pasta da ferramenta, não na do utilizador')
+        self.assertEqual(clean[0][1:], ['clean', '-modcache'])
+        self.assertEqual((self.root / 'Gopls/app/gopls.exe').read_bytes(), b'gopls')
+        self.assertFalse((self.root / 'Gopls/.go-build').exists(), 'a pasta de trabalho é apagada no fim')
 
     def test_core_and_run_steps_in_order(self):
         wheel_a, wheel_b = b'roda a', b'roda b'
@@ -574,7 +612,7 @@ class BridgeTests(unittest.TestCase):
         listing = self.app.get_tool_updates()
         self.assertTrue(listing['ok'], listing)
         self.assertEqual(self.requests, [], 'listar não contacta a rede')
-        self.assertEqual(len(listing["tools"]), 47)
+        self.assertEqual(len(listing["tools"]), 55)
         self.assertEqual(listing['root'], str(self.root / 'app' / 'Ferramentas'))
         self.assertEqual(listing['job']['state'], 'idle')
         self.assertGreater(listing['free_bytes'], 0)
@@ -616,7 +654,7 @@ class RealManifestTests(unittest.TestCase):
     def test_shipped_manifest_is_valid_and_complete(self):
         manifest = load_manifest()
         tools = {item['key']: item for item in manifest['tools']}
-        self.assertEqual(len(tools), 47)
+        self.assertEqual(len(tools), 55)
         self.assertEqual([key for key, item in tools.items() if item['group'] == 'N'], ['Core7Zip', 'CoreNode', 'CorePython', 'CorePackages', 'CoreLSP'])
         for key, item in tools.items():
             self.assertTrue(item['repo'].startswith('https://'), key)
@@ -647,7 +685,8 @@ class RealManifestTests(unittest.TestCase):
         for item in tools.values():
             for step in item['steps']:
                 if step.get('lock_from'):
-                    self.assertTrue((base / step['lock_from'] / 'package-lock.json').is_file(), step['lock_from'])
+                    for name in (('go.mod', 'go.sum') if step['kind'] == 'go-build' else ('package-lock.json',)):
+                        self.assertTrue((base / step['lock_from'] / name).is_file(), step['lock_from'] + '/' + name)
         # as pastas do manifesto são as que a app conhece
         # conta o que está no git: uma pasta que ficou no disco de uma ferramenta retirada da lista não é da app
         listed = subprocess.run(['git', 'ls-files', 'Ferramentas/*/ferramenta.json'], cwd=base, capture_output=True, text=True, encoding='utf-8')

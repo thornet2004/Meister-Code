@@ -19,23 +19,65 @@ import project_validation
 import providers
 import storage
 import sys
+import threading
 import time
 import uuid
 from agent_runtime import BUILD_CHILD_TOOLS, CHILD_TOOLS, READ_TOOLS
 from api_helpers import _TYPE_LABEL, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
-from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _media_command, _memory_system, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
+from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _media_command, _memory_system, perf_summary, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
 from code_context import CodeIndex, Continuity
 from coding_tools import Checkpoints, digest as file_digest
 from command_jobs import listing as list_commands, load as load_command
 from execution_limits import ExecutionLimits
+import execution_limits
 import usage_cost
 from knowledge_store import KnowledgeStore
 from local_tools import GraphMemory, git_query, scoped_path, sqlite_run
 from pathlib import Path
 from read_ledger import ReadLedger
 from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, location as recovery_location
-from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, slim_tools
+from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
+import help_model
+import browser_view
+
+INTERJECTION = ("[Mensagem do utilizador, escrita enquanto trabalhavas. Lê-a e tem-na em conta JÁ: se muda o que te foi pedido, muda de rumo; "
+                "se é uma informação ou correção, usa-a; se é uma pergunta, responde e continua o trabalho.]\n%s")
+PLAN_NUDGE = ('\n\n[AVISO DO SISTEMA: já alteraste três ficheiros neste pedido sem lista de tarefas. Antes da próxima alteração, escreve o plano com '
+              'tarefas_definir — o que já fizeste (concluida), o que estás a fazer (em_curso) e o que falta (pendente), incluindo como vais verificar — e segue-o.]')
+WRITE_TOOLS = ('escrever_ficheiro', 'aplicar_patch', 'binario_alterar')   # contam para o aviso de planear; cortar/juntar sprites não
+# Ver antes de dar por feito (0.7.44): se o pedido mexeu em algo que se vê (página, jogo, janela) e o modelo ia acabar sem ter
+# olhado para o resultado depois da última alteração, é mandado correr e olhar. Uma vez por pedido.
+LOOK_TOOLS = ('ver_janela', 'browser_ver')
+LOOK_FIRST = ('Antes de dares o trabalho por feito: neste pedido alteraste %s, que tem parte visual, e ainda não viste o resultado a correr depois da última alteração. '
+              'Corre-o e olha: para um programa com janela, processo_iniciar e depois ver_janela; para uma página, browser_abrir e depois browser_ver. Usa a «pergunta» para '
+              'conferires o que o pedido exigia (está lá? no sítio certo? com o tamanho certo?). Se o que vires não bater com o pedido, corrige e volta a olhar. '
+              'Se não der para correr aqui ou se afinal isto não tem parte visual, diz isso numa frase em vez de afirmares que funciona.')
+_VISUAL_SUFFIXES = ('.html', '.htm', '.css', '.vue', '.svelte', '.lua', '.gd', '.tscn', '.qml', '.xaml')
+_WEB_SCRIPTS = ('.js', '.jsx', '.ts', '.tsx', '.mjs')
+_VISUAL_IMPORT = re.compile(r'\b(?:import|from)\s+(pygame|tkinter|customtkinter|PyQt\d|PySide\d|arcade|pyglet|kivy|turtle|ursina|panda3d|wx|dearpygui)\b')
+
+
+def _visual_file(path) -> bool:
+    """O ficheiro alterado tem parte visual? Páginas e cenas; scripts web com um HTML ao lado ou na raiz; Python que abre janela."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix in _VISUAL_SUFFIXES:
+        return True
+    try:
+        if suffix in _WEB_SCRIPTS:
+            return any(path.parent.glob('*.htm*')) or any(path.parent.parent.glob('*.htm*'))
+        if suffix == '.py':
+            return bool(_VISUAL_IMPORT.search(path.read_text(encoding='utf-8', errors='ignore')[:200000]))
+    except OSError:
+        pass
+    return False
+FINAL_REVIEW = ('Antes de dares o trabalho por terminado, faz uma revisão final. Relê os ficheiros que alteraste neste pedido (com ler_codigo ou ler_ficheiro) e '
+                'procura descuidos: código por acabar ou comentários «TODO», nomes que não existem, ficheiros ou imagens referidos mas em falta, erros de sintaxe, '
+                'e partes do pedido que ficaram por fazer. Se tiveres a ferramenta lsp_diagnosticos, corre-a nos ficheiros de código que alteraste para apanhar erros de '
+                'sintaxe e de tipo de forma automática (não confies só na leitura à vista), sobretudo se este projeto não tiver testes a correr. '
+                'Se alteraste uma página ou jogo que está aberto no browser, vê também a consola (browser_consola). '
+                'Corrige o que encontrares. Se estiver tudo certo, responde só com uma frase a dizer que reviste e o que conferiste; não repitas o resumo anterior.')
 
 # Quantas vezes um pedido se retoma sozinho quando a resposta é cortada por tamanho, antes de parar e pedir «Continuar».
 MAX_AUTO_CONTINUE=8
@@ -57,10 +99,27 @@ class ChatApi:
     def chat(self, user_text: str, attachments: list = None) -> dict:
         # os telemóveis ligados pelo acesso remoto acompanham também as mensagens escritas na janela
         self._remote('turn_started')
+        self._interjections.clear()
+        self._chat_active = True
         try:
-            return self._chat_request(user_text, attachments)
+            result = self._chat_request(user_text, attachments)
         finally:
+            self._chat_active = False
             self._remote('turn_finished')
+        # mensagens escritas a meio que já não chegaram ao modelo (pedido parado, ou escritas no último instante): voltam à caixa
+        unread = self._take_interjections()
+        if unread and isinstance(result, dict):
+            result['unread'] = unread
+        return result
+
+    def _take_interjections(self) -> list:
+        taken = []
+        while self._interjections:
+            try:
+                taken.append(self._interjections.popleft())
+            except IndexError:
+                break
+        return taken
 
     def _chat_request(self, user_text: str, attachments: list = None) -> dict:
         try:
@@ -217,7 +276,8 @@ class ChatApi:
             agent_ctx['_checkpoint_meta']=str(meta_dir)
             agent_ctx['_checkpoint_title']=user_text[:160]
             chat_adapter = providers.get_chat_adapter(provider.get("kind", ""))
-            tools = self._slim_for_model(model, self._available_tools(cfg, agent_ctx), conv, agent_ctx)
+            all_tools = self._available_tools(cfg, agent_ctx)
+            tools = self._slim_for_model(model, all_tools, conv, agent_ctx)
             # Modelo de «💻 Código»: o da conversa interpreta o pedido e passa-lhe o trabalho de programar, tal como chama os de
             # imagem, vídeo e áudio. Sem um escolhido (ou sendo o mesmo), é o da conversa que programa.
             code_provider, code_model = (None, None) if agent_ctx.get('readonly') else _resolve_model(cfg, 'code')
@@ -225,6 +285,20 @@ class ChatApi:
                 tools = [*tools, code_handoff_tool(code_model.get('name') or code_model['id'])]
             else:
                 code_model = None
+            # Modelo de «🆘 Ajuda»: um segundo modelo (normalmente online) a quem o da conversa pode pedir apoio quando se
+            # vê bloqueado. Vale também em modo local — o caso do user é o modelo da rig às voltas numa tarefa.
+            help_provider, help_model_sel = (None, None) if agent_ctx.get('readonly') else help_model.resolve(cfg, (provider['id'], model['id']))
+            help_takeover, help_label, help_limit = False, '', 0
+            if help_model_sel is not None:
+                help_limit = help_model.limit(cfg)  # escolhido pelo utilizador; 0 = sem limite
+                help_label = help_model_sel.get('name') or help_model_sel['id']
+                # Dois modos (pedido do user, 09/12/2026: em texto «não está a ser muito útil»): o modelo de ajuda toma conta do
+                # pedido com as ferramentas e os ficheiros, ou só dá conselho em texto como na 0.7.28.
+                help_takeover = help_model.mode(cfg) == 'takeover'
+                tools = [*tools, help_model.takeover_tool(help_label) if help_takeover else help_model.help_tool(help_label, help_limit)]
+            help_calls = 0
+            claim_nudged = False
+            help_handoff = help_refused = False
             handoff = False
             # Na conversa por voz, não se injeta o código do projeto no prompt (visto a 24/11/2026: o agente demorava uma
             # eternidade a responder). Esse bloco (~3 mil tokens) ia logo a seguir às instruções e mudava a cada pergunta, o
@@ -236,6 +310,9 @@ class ChatApi:
             # Memória de leituras (read_ledger.py): o que já foi lido nesta conversa e a conclusão, para o modelo não andar em círculo.
             ledger = ReadLedger(meta_dir)
             if not voice:agent_ctx['_seen_files'] = ledger.summary()
+            if not voice and agent_ctx.get('on') and agent_ctx.get('learn', True) and not agent_ctx.get('subagent'):
+                import lessons
+                agent_ctx['_lessons'] = lessons.prompt(user_text)
             model_messages = _build_model_messages(conv, agent_ctx, tools)
             # um modelo só de texto recusa o pedido inteiro se a conversa levar imagens (por exemplo as geradas antes)
             vision = _accepts_images(provider, model)
@@ -248,6 +325,7 @@ class ChatApi:
 
             generated: list[dict] = []
             steps: list[dict] = []
+            if agent_ctx.get('_lessons'):steps.append(dict(kind='tool', title='lições lembradas', body=agent_ctx['_lessons'][:1500], ok=True))
             parts: list[str] = []
             # Modelo de conversa só de texto + imagem no pedido: se o provedor tiver um modelo que vê (ex.: o da rig),
             # ele LÊ a imagem e a conversa continua com o modelo forte a responder sobre a leitura — sem trocar de modelo.
@@ -263,6 +341,9 @@ class ChatApi:
                         steps.append(dict(kind='tool', title='leitura da imagem', body='Não consegui ler a imagem com o modelo de visão: ' + note[5:], ok=False))
                 model_messages = _without_images(model_messages)
             usage_totals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            # Tempos do servidor (llama.cpp/rig), somados ao longo das rondas: dão tok/s de geração, reuso de cache e
+            # aceitação do MTP. Só se preenche quando o servidor os manda (ver providers/openrouter._chat_stream).
+            timings_totals = {k: 0 for k in ("prompt_n", "predicted_n", "prompt_ms", "predicted_ms", "cache_n", "draft_n", "draft_n_accepted")}
             reported_cost = None  # soma do custo devolvido pelo provedor, quando vem
             cancelled = False
             turn_state='completed';last_reply=''
@@ -288,6 +369,26 @@ class ChatApi:
 
             self._cancel_chat.clear()
             limits=ExecutionLimits(cfg.get('preferences',{}).get('execution_limits'))
+            # Texto em repetição (0.7.43): se a resposta que está a chegar acaba no mesmo bloco escrito muitas vezes, corta-se o envio
+            # do modelo em vez de esperar pelo limite de tamanho. Vê-se de 400 em 400 caracteres.
+            text_loop = threading.Event()
+            text_seen = [0]
+            text_loops = 0
+            user_cancel = self._cancel_chat
+
+            class _Stopper:
+                @staticmethod
+                def is_set():
+                    return user_cancel.is_set() or text_loop.is_set()
+
+            stopper = _Stopper()
+
+            def watched(text):
+                on_delta(text)
+                if len(text) - text_seen[0] >= 400 or len(text) < text_seen[0]:
+                    text_seen[0] = len(text)
+                    if execution_limits.repeated_tail(text):
+                        text_loop.set()
             self._stream_js("window.startStream && window.startStream()")
             self._remote('stream_start')
             try:
@@ -320,6 +421,13 @@ class ChatApi:
                     if self._cancel_chat.is_set():
                         cancelled = True
                         break
+                    # Mensagens que o utilizador escreveu enquanto o modelo trabalhava (0.7.39): entram aqui, entre rondas, sem parar o pedido.
+                    for note in self._take_interjections():
+                        model_messages.append(dict(role='user', content=INTERJECTION % note))
+                        parts.append('> 💬 **Mensagem tua a meio do trabalho:** ' + ' '.join(note.split()))
+                        steps.append(dict(kind='tool', title='mensagem a meio', body=note[:2000], ok=True))
+                        if pin:pin += '\nDepois disso o utilizador escreveu, e isto prevalece: «' + note[:600] + '»'
+                        stall_nudges = 0
                     # Conversa por voz: sem o raciocínio em silêncio do modelo (num modelo local são 10–15 s antes da primeira palavra).
                     quick = rig.reasoning(provider, bool((agent_ctx or {}).get('voice')))  # na rig, o esforço escolhido pelo utilizador
                     # Um pedido com muitas ferramentas enche a janela a meio (visto a 24/11/2026: 66 514 tokens em 65 536, um executável
@@ -337,8 +445,10 @@ class ChatApi:
                     def outgoing():
                         return [*model_messages, dict(role='user', content=pin)] if pin and (rounds >= 6 or was_cut) else model_messages
                     estimated = max(1, _context_tokens(outgoing(), tools))
+                    text_loop.clear()
+                    text_seen[0] = 0
                     try:
-                        res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
+                        res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": watched, "_cancel": stopper, **quick})
                     except Exception as exc:  # noqa: BLE001
                         # o catálogo não dizia, mas o provedor recusou as imagens: repete uma vez sem elas. Um servidor local sem
                         # leitura de imagens não as recusa — lê-as como texto e o pedido rebenta o contexto (visto a 24/11/2026:
@@ -383,7 +493,7 @@ class ChatApi:
                         for again in range(4):
                             try:
                                 was_cut = True
-                                res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": on_delta, "_cancel": self._cancel_chat, **quick})
+                                res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": watched, "_cancel": stopper, **quick})
                                 break
                             except Exception as exc2:  # noqa: BLE001
                                 over = re.search(r'request \((\d+) tokens?\) exceeds the available context size \((\d+)', str(exc2))
@@ -398,6 +508,12 @@ class ChatApi:
                                 steps.append(dict(kind='tool', title='janela de contexto', body='O pedido ainda excedia a janela do modelo; o contexto foi encurtado mais e o pedido repetido.', ok=True))
                         estimated = 0
                     flush()
+                    # Texto em repetição: fica só uma cópia do bloco repetido; o que vinha depois (incluindo chamadas a meio) não conta.
+                    looped = 0
+                    if not self._cancel_chat.is_set():
+                        looped = execution_limits.repeated_tail(res.get('content') or '') or (len(res.get('content') or '') + 1 if text_loop.is_set() else 0)
+                    if looped:   # o corte foi da app, não do utilizador
+                        res = dict(res, content=(res.get('content') or '')[:looped].rstrip(), tool_calls=[], raw_message=None, cancelled=False, finish_reason='stop')
                     last_reply = res.get("content") or ''
                     ledger.conclude(last_reply)
                     # Não repetir na conversa a mesma frase ronda após ronda (modelos locais entram a narrar o mesmo —
@@ -423,10 +539,25 @@ class ChatApi:
                             usage_totals[key] += int(usage.get(key) or 0)
                         except (TypeError, ValueError):
                             pass
+                    round_timings = res.get("timings") or {}
+                    for key in timings_totals:
+                        try:
+                            timings_totals[key] += float(round_timings.get(key) or 0)
+                        except (TypeError, ValueError):
+                            pass
                     journal.progress('\n\n'.join(parts),steps,usage_totals)
                     if res.get("cancelled") or self._cancel_chat.is_set():
                         cancelled = True
                         break
+                    if looped:
+                        text_loops += 1
+                        model_messages.append(dict(role='assistant', content=res.get('content') or '(resposta cortada)'))
+                        if text_loops > execution_limits.MAX_TEXT_LOOPS:
+                            steps.append(dict(kind='tool', title='repetição no texto', body='O modelo voltou a escrever o mesmo bloco de texto sem parar, pela %d.ª vez neste pedido; a resposta foi cortada e o pedido acabou aqui.' % text_loops, ok=False))
+                            turn_state='limited';parts.append('[O modelo entrou várias vezes em repetição de texto e o pedido parou aqui. Tenta de novo com um pedido mais curto ou com outro modelo.]');break
+                        model_messages.append(dict(role='user', content=execution_limits.TEXT_LOOP))
+                        steps.append(dict(kind='tool', title='repetição no texto', body='O modelo estava a escrever o mesmo bloco de texto sem parar; a resposta foi cortada, ele foi avisado e o pedido continuou (%d/%d).' % (text_loops, execution_limits.MAX_TEXT_LOOPS), ok=True))
+                        continue
                     interruption=providers.interruption(res)
                     if interruption:
                         # Resposta cortada por tamanho (finish_reason «length»/«max_tokens»): em vez de parar e obrigar o user a
@@ -440,6 +571,10 @@ class ChatApi:
                             continue
                         turn_state=interruption['state'];parts.append('['+interruption['message']+']');break
                     tool_calls = res.get("tool_calls") or []
+                    if not tool_calls and self._interjections:
+                        # o modelo ia dar o pedido por acabado, mas o utilizador escreveu entretanto: a resposta fica e o pedido segue
+                        model_messages.append(res.get('raw_message') or dict(role='assistant', content=res.get('content', '')))
+                        continue
                     if not tool_calls:
                         # O modelo acabou a ronda sem chamar ferramentas. Dois casos vistos a 04/12/2026 com um modelo local, em que
                         # o agente «parou e não continuou»: (1) a resposta é uma cópia dos registos de ferramentas de turnos
@@ -453,7 +588,10 @@ class ChatApi:
                                 pending = [str(t.get('text')) for t in Continuity(meta_dir).load().get('tasks', []) if t.get('state') in ('open', 'doing')]
                             except Exception:  # noqa: BLE001  (a lista é uma ajuda; se não se lê, o pedido acaba como antes)
                                 pending = []
-                        if stall_nudges < 2 and tools and (echoed or pending):
+                        # (3) visto a 07/12/2026 no portátil do user, com o modelo local: escreveu «vou usar pedir_ajuda… pedido
+                        # enviado» SEM chamar a ferramenta (zero passos) e, na mensagem seguinte, inventou que ela «falhou».
+                        claimed = help_model_sel is not None and help_calls == 0 and not claim_nudged and help_model.HELP_TOOL in reply  # uma vez por pedido
+                        if stall_nudges < 2 and tools and (echoed or pending or claimed):
                             stall_nudges += 1
                             if echoed and parts and parts[-1] == res.get('content'):
                                 parts.pop()   # a cópia dos registos não é resposta: não fica na conversa
@@ -461,12 +599,16 @@ class ChatApi:
                             if echoed:
                                 nudge = ('A tua última resposta copiou registos de ferramentas de turnos anteriores em vez de trabalhar; foi descartada. Nunca escrevas linhas '
                                          '«[ok] …» ou «[falhou] …»: isso é o registo da app, não é trabalho teu. Continua a tarefa chamando as ferramentas de que precisas.')
+                            elif claimed:
+                                claim_nudged = True
+                                nudge = help_model.CLAIMED_TAKEOVER if help_takeover else help_model.CLAIMED_NUDGE
                             else:
                                 nudge = ('Paraste sem chamar ferramentas, mas a lista de tarefas ainda tem por concluir:\n- ' + '\n- '.join(pending[:12])[:2000] +
                                          '\nContinua já com a próxima, chamando as ferramentas necessárias. Se o trabalho está de facto terminado, marca as tarefas como '
                                          'concluídas com tarefas_definir; se precisas mesmo de uma resposta do utilizador para avançar, faz só essa pergunta.')
                             model_messages.append(dict(role='user', content=nudge))
                             steps.append(dict(kind='tool', title='agente retomado', body=('O modelo respondeu com uma cópia de registos antigos em vez de trabalhar' if echoed else
+                                              'O modelo escreveu que pedia ajuda mas não chamou a ferramenta: nenhum pedido saiu' if claimed else
                                               'O modelo parou com %d tarefa(s) por concluir' % len(pending)) + '; foi avisado e o pedido continuou (%d/2).' % stall_nudges, ok=True))
                             continue
                         if not agent_ctx.get('_end_hooks_done'):
@@ -474,7 +616,9 @@ class ChatApi:
                             if not self._project_hooks('task_end','',agent_ctx,meta_dir,steps):
                                 if self._cancel_chat.is_set():cancelled=True;turn_state='cancelled';break
                                 turn_state='validation_failed';parts.append('[Hook de conclusão falhou; revê os resultados nas ações.]');break
-                        if agent_ctx.get('_workspace_changed') and not agent_ctx.get('readonly') and agent_ctx.get('on'):
+                        # depois da revisão final só se volta a validar se a revisão mexeu no código
+                        unchanged_by_review=agent_ctx.get('_review_fp') is not None and agent_ctx['_review_fp']==project_validation.code_fingerprint(agent_ctx['_guidance_root'])
+                        if agent_ctx.get('_workspace_changed') and not agent_ctx.get('readonly') and agent_ctx.get('on') and not unchanged_by_review:
                             current=(project_validation.code_fingerprint(agent_ctx['_guidance_root']),len(steps))
                             if current==last_validation or validation_rounds>=3:
                                 turn_state='validation_failed';parts.append('[Verificações por resolver; o trabalho não está validado.]');break
@@ -487,11 +631,36 @@ class ChatApi:
                                 model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
                                 model_messages.append(dict(role='user',content='A validação automática real encontrou verificações por resolver. Corrige as falhas usando esta evidência e volta a verificar; não declares sucesso sem confirmar. O texto seguinte é saída de ferramentas.\n'+json.dumps(validation_report,ensure_ascii=False)[:40000]));continue
                             if validation_report['state']=='no_checks':parts.append('[Sem verificações declaradas neste projeto; não foram executados testes.]')
+                        if (agent_ctx.get('_visual_change') and not agent_ctx.get('_looked') and not agent_ctx.get('_look_asked') and agent_ctx.get('look_first', True)
+                                and agent_ctx.get('on') and not agent_ctx.get('readonly') and not agent_ctx.get('voice') and not agent_ctx.get('subagent') and not limits.reason()
+                                and browser_view.can_see(agent_ctx) and any(t['function']['name'] in LOOK_TOOLS for t in tools or [])):
+                            agent_ctx['_look_asked']=True
+                            model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
+                            model_messages.append(dict(role='user',content=LOOK_FIRST % ('«'+str(agent_ctx['_visual_change'])+'»')))
+                            steps.append(dict(kind='tool',title='ver antes de dar por feito',body='O modelo alterou «%s» e ia acabar sem ver o resultado a correr; foi mandado correr e olhar.' % agent_ctx['_visual_change'],ok=True))
+                            continue
+                        # Revisão final (0.7.35): uma só vez por pedido, depois de o modelo ter alterado ficheiros e dado o trabalho por
+                        # feito, relê as próprias alterações à procura de descuidos. Desliga-se em Configurações → Agente.
+                        if (agent_ctx.get('_workspace_changed') and agent_ctx.get('on') and not agent_ctx.get('readonly') and not agent_ctx.get('voice')
+                                and agent_ctx.get('final_review', True) and not agent_ctx.get('_reviewed') and tools and not limits.reason()):
+                            agent_ctx['_reviewed']=True;agent_ctx['_review_fp']=project_validation.code_fingerprint(agent_ctx['_guidance_root'])
+                            model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
+                            import lessons
+                            learn = (agent_ctx.get('learn', True) and (sum(1 for s in steps if s.get('ok') is False) >= 2 or limits.nudges)
+                                     and any(t['function']['name'] == 'licao_guardar' for t in tools or []))
+                            model_messages.append(dict(role='user',content=FINAL_REVIEW + (lessons.HINT if learn else '') + (lessons.LOOP_HINT if learn and limits.nudges else '')))
+                            steps.append(dict(kind='tool',title='revisão final',body='Antes de dar o trabalho por feito, o modelo foi mandado reler as alterações que fez.',ok=True))
+                            continue
                         break
                     model_messages.append(
                         res.get("raw_message") or {"role": "assistant", "content": res.get("content", "")}
                     )
-                    media_before=len(generated);stall_nudges=0;worked=True;rounds+=1
+                    media_before=len(generated);stall_nudges=0;worked=True;rounds+=1;limits.new_round()
+                    agent_ctx['_vision']=vision;agent_ctx['_browser_shots']=[];agent_ctx['_seen_images']=[]
+                    agent_ctx['_describer']=(chat_adapter,provider,model if vision else _vision_model(provider))   # quem descreve imagens para o catálogo de assets
+                    # modelo só de texto: se o provedor tiver um que veja (o da rig), ele descreve as capturas e imagens pedidas («olhos emprestados»)
+                    agent_ctx['_reader']=None if vision else next((r for r in [_vision_model(provider)] if r is not None and r.get('id') != (model or {}).get('id')), None)  # capturas do browser e imagens do projecto pedidas nesta ronda
+                    suspended_call = False
                     for position, tc in enumerate(tool_calls):
                         if limits.reason():
                             # as chamadas que ficam por executar levam resposta na mesma: sem ela, a ronda de fecho seria recusada pelo provedor
@@ -510,20 +679,81 @@ class ChatApi:
                             steps.append(dict(kind='tool', title=CODE_HANDOFF, body=('Passado ao modelo de código «' + label + '».' + ('\n' + task if task else ''))[:2000], ok=True))
                         elif tc.get('name') == CODE_HANDOFF:
                             tool_content = 'Já és o modelo de código: faz a tarefa com as ferramentas disponíveis.'
+                        elif tc.get('name') == help_model.HELP_TOOL and help_model_sel is not None and help_takeover:
+                            help_calls += 1
+                            problem = str((tc.get('arguments') or {}).get('problema') or (tc.get('arguments') or {}).get('pergunta') or '').strip()
+                            if help_handoff:
+                                tool_content = 'O pedido já vai passar para o modelo de ajuda.'
+                            elif self._help_takeover(help_provider, help_model_sel, problem, False, steps, agent_ctx):
+                                help_handoff = True
+                                tool_content = help_model.takeover_message(help_label, problem, False)
+                            else:
+                                help_refused = True
+                                tool_content = 'O utilizador recusou passar o pedido ao modelo de ajuda. Continua sozinho ou explica o que te impede de avançar.'
+                        elif tc.get('name') == help_model.HELP_TOOL and help_model_sel is not None:
+                            help_calls += 1
+                            tool_content, help_usage = self._ask_help_model(help_provider, help_model_sel, tc.get('arguments') or {}, help_calls, steps, agent_ctx, output_dir, user_text, help_limit)
+                            limits.add_usage(help_usage)  # os tokens da ajuda contam para os limites gerais do pedido
+                            for key in usage_totals:
+                                if help_usage.get(key) is not None:
+                                    usage_totals[key] += int(help_usage.get(key) or 0)
+                        elif limits.refusal(tc):
+                            # ferramenta suspensa por repetição (3.º aviso): não corre durante umas rondas, para obrigar a outro caminho
+                            tool_content = limits.refusal(tc);suspended_call = True
+                            steps.append(dict(kind='tool', title='ferramenta suspensa', body='«%s» está suspensa por repetição; a chamada não foi executada.' % tc.get('name'), ok=False))
                         else:
                             tool_content = self._handle_tool(cfg, tc, generated, steps, agent_ctx, meta_dir, output_dir)
                             tool_content, reread = ledger.observe(tc, tool_content)
                             if reread:steps.append(dict(kind='tool', title='releitura evitada', body='O modelo pediu outra vez um conteúdo que já tinha lido e não mudou; recebeu a conclusão anterior em vez do conteúdo.', ok=True))
-                        nudge=limits.observe(tc,tool_content)
+                        # Planear antes de agir (0.7.41): ao terceiro ficheiro alterado sem lista de tarefas, um aviso, uma só vez.
+                        if tc.get('name')=='tarefas_definir':agent_ctx['_planned']=True
+                        elif tc.get('name') in WRITE_TOOLS and not str(tool_content).startswith(('Erro','Ação recusada','Não consegui')):
+                            agent_ctx['_writes']=agent_ctx.get('_writes',0)+1
+                            written=str((tc.get('arguments') or {}).get('caminho') or '')
+                            if written and _visual_file(Path(written) if Path(written).is_absolute() else Path(agent_ctx.get('base') or '.')/written):
+                                agent_ctx['_visual_change']=Path(written).name;agent_ctx['_looked']=False
+                            if (agent_ctx['_writes']==3 and not agent_ctx.get('_planned') and agent_ctx.get('plan_first',True) and not agent_ctx.get('subagent')
+                                    and not agent_ctx.get('voice') and any(t['function']['name']=='tarefas_definir' for t in tools or [])):
+                                agent_ctx['_planned']=True;tool_content=str(tool_content)+PLAN_NUDGE
+                                steps.append(dict(kind='tool', title='plano pedido', body='O modelo já alterou três ficheiros sem lista de tarefas; foi avisado para escrever o plano antes de continuar.', ok=True))
+                        if tc.get('name') in LOOK_TOOLS and not str(tool_content).startswith('Erro'):agent_ctx['_looked']=True
+                        nudge='' if suspended_call else limits.observe(tc,tool_content)
+                        suspended_call = False
                         if nudge:  # chamadas repetidas: avisa o modelo e segue, em vez de parar o pedido
                             tool_content=str(tool_content)+nudge
-                            steps.append(dict(kind='tool', title='repetição detetada', body='O modelo repetiu a mesma chamada sem progresso; foi avisado para mudar de abordagem e o pedido continuou.', ok=True))
+                            what={'cycle':'O modelo estava a repetir o mesmo ciclo de chamadas','error':'O modelo repetiu a mesma ferramenta com o mesmo erro'}.get(limits.kind,'O modelo repetiu a mesma chamada sem progresso')
+                            then=(' É o 2.º aviso: a app pediu-lhe um ponto de situação por escrito.' if limits.level==2 else
+                                  ' É o %d.º aviso: «%s» ficou suspensa durante %d rondas.' % (limits.level, tc.get('name'), execution_limits.SUSPEND_ROUNDS) if limits.refusal(tc) else '')
+                            searched=''
+                            if (limits.kind in ('error','cycle') or execution_limits.problem(tool_content)) and not agent_ctx.get('_search_hinted'):
+                                # encravado num erro: lembra-lhe a pesquisa na internet e devolve-lha se o envio magro a tinha tirado (uma vez por pedido)
+                                tools, hint = search_when_stuck(tools, all_tools)
+                                if hint:
+                                    agent_ctx['_search_hinted']=True;tool_content=str(tool_content)+hint
+                                    searched=' Foi-lhe lembrado que pode pesquisar o erro na internet.'
+                            steps.append(dict(kind='tool', title='repetição detetada', body=what+'; foi avisado para mudar de abordagem e o pedido continuou.'+then+searched, ok=True))
+                            if help_model_sel is not None and help_takeover:
+                                # Em loop: ao 1.º aviso diz-se-lhe que pode passar o pedido; ao 2.º a app passa-o sozinha (pedido do
+                                # user: «quando o modelo local começar a ficar em loop o modelo de ajuda toma conta do serviço»).
+                                if not help_handoff and not help_refused and limits.nudges >= help_model.AUTO_AFTER:
+                                    if self._help_takeover(help_provider, help_model_sel, '', True, steps, agent_ctx):
+                                        help_handoff = True
+                                        tool_content = str(tool_content) + '\n\n' + help_model.takeover_message(help_label, '', True)
+                                    else:
+                                        help_refused = True
+                                elif not help_handoff and not help_refused:
+                                    tool_content += help_model.TAKEOVER_HINT
+                            elif help_model_sel is not None and not help_model.spent(help_calls, help_limit):
+                                tool_content += help_model.NUDGE_HINT
                         model_messages.append(
                             {"role": "tool", "tool_call_id": tc.get("id", ""), "content": tool_content}
                         )
                         journal.progress('\n\n'.join(parts),steps,usage_totals)
                     if cancelled:
                         break
+                    if limits.take_reflect() and not help_handoff:
+                        # 2.º aviso de repetição: depois dos resultados desta ronda, um pedido explícito de ponto de situação
+                        model_messages.append(dict(role='user', content=execution_limits.REFLECT))
                     if handoff:  # daqui em diante responde o modelo de código, com a mesma conversa e as mesmas ferramentas
                         handoff = False
                         provider, model, code_model = code_provider, code_model, None
@@ -533,11 +763,34 @@ class ChatApi:
                             if isinstance(message, dict):message.pop('_native', None)
                         vision = _accepts_images(provider, model)
                         if not vision:model_messages = _without_images(model_messages)
+                    if help_handoff:  # daqui em diante responde o modelo de ajuda, com a mesma conversa, as ferramentas e os ficheiros
+                        help_handoff = False
+                        provider, model, help_model_sel, code_model = help_provider, help_model_sel, None, None
+                        chat_adapter = providers.get_chat_adapter(provider.get('kind', ''))
+                        tools = [t for t in tools if t['function']['name'] not in (CODE_HANDOFF, help_model.HELP_TOOL)]
+                        for message in model_messages:  # restos próprios do adaptador anterior não passam para outro provedor
+                            if isinstance(message, dict):message.pop('_native', None)
+                        vision = _accepts_images(provider, model)
+                        if not vision:model_messages = _without_images(model_messages)
                     previews=[]
                     for entry in generated[media_before:]:
                         if entry.get('mcp_preview'):
                             url=_data_url(entry['path'])
                             if url:previews.append({'type':'image_url','image_url':{'url':url}})
+                    shots = agent_ctx.get('_browser_shots') or []
+                    asked = agent_ctx.pop('_look_question', '')   # «pergunta» de browser_ver/ver_imagem/ver_janela: vai ao modelo que descreve a imagem
+                    if shots and vision:  # só a última: é o estado da página depois de tudo o que a ronda fez
+                        model_messages.append(browser_view.message(shots[-1]))
+                        browser_view.prune(model_messages)
+                    elif shots and agent_ctx.get('_reader'):
+                        model_messages.append(self._borrowed_look(chat_adapter, provider, agent_ctx['_reader'], browser_view.message(shots[-1]), steps, asked))
+                    agent_ctx['_browser_shots'] = []
+                    if agent_ctx.get('_seen_images') and vision:  # imagens da pasta do projecto pedidas com ver_imagem
+                        model_messages.extend(browser_view.image_message(*item) for item in agent_ctx['_seen_images'])
+                        browser_view.prune(model_messages)
+                    elif agent_ctx.get('_seen_images') and agent_ctx.get('_reader'):
+                        model_messages.extend(self._borrowed_look(chat_adapter, provider, agent_ctx['_reader'], browser_view.image_message(*item), steps, asked) for item in agent_ctx['_seen_images'])
+                    agent_ctx['_seen_images'] = []
                     if previews and vision:
                         model_messages.append({'role':'user','content':[{'type':'text','text':'Pré-visualizações devolvidas pelas ferramentas executadas neste turno.'},*previews[:4]]})
                 else:
@@ -578,6 +831,7 @@ class ChatApi:
                 "steps": steps,
                 "validation":validation_report,
                 "usage": usage_totals if usage_totals["total_tokens"] else {},
+                "perf": perf_summary(timings_totals),
                 "model": {"provider_id": provider.get("id", ""), "model_id": model.get("id", "")},
                 "created_at": _now(),
                 "turn_id":journal.load()['id'],
@@ -658,7 +912,12 @@ class ChatApi:
             conv=_load_conversation(meta);text='Retomar o pedido anterior: '+data['prompt']+('\nOrientação adicional: '+instruction if instruction else '')
             original=next((m for m in conv if m.get('role')=='user' and m.get('turn_id')==run_id),{})
             conv.append(dict(role='user',text=text,media=copy.deepcopy(original.get('media') or data.get('input_media',[])),files=copy.deepcopy(original.get('files') or data.get('input_files',[])),created_at=_now(),recovery_of=run_id))
-            return self._run_chat_turn(cfg,conv,meta,output,text,run_id,instruction)
+            self._interjections.clear();self._chat_active=True  # a retoma também aceita mensagens a meio
+            try:result=self._run_chat_turn(cfg,conv,meta,output,text,run_id,instruction)
+            finally:self._chat_active=False
+            unread=self._take_interjections()
+            if unread and isinstance(result,dict):result['unread']=unread
+            return result
         except Exception as exc:return _err(str(exc))
 
     def regenerate(self) -> dict:
@@ -726,6 +985,49 @@ class ChatApi:
             return self.get_state()
         except Exception as exc:  # noqa: BLE001
             return _err(_fmt_exc(exc))
+    def _help_takeover(self, provider, model, problem, automatic, steps, agent_ctx):
+        """O pedido vai passar para o modelo de ajuda? Pede a aprovação (sai do PC e gasta créditos) e regista o passo."""
+        label = (model.get('name') or model['id']) + ' · ' + (provider.get('name') or provider['id'])
+        why = 'O modelo entrou em repetição' if automatic else 'O modelo pediu ajuda'
+        detail = (why + '. A partir daqui a conversa, o resultado das ferramentas e os ficheiros que o modelo de ajuda abrir são enviados ao '
+                  'provedor externo, e o resto deste pedido gasta créditos dele.' + ('\nBloqueio: ' + problem[:1500] if problem else ''))
+        if not self._approve('help', 'Passar o pedido a ' + label, detail, agent_ctx):
+            steps.append(dict(kind='tool', title=help_model.HELP_TOOL, body='Passagem do pedido a «' + label + '» recusada pelo utilizador; nada foi enviado.', ok=False))
+            return False
+        steps.append(dict(kind='tool', title=help_model.HELP_TOOL, ok=True, body=(why + ': o pedido passou para o modelo de ajuda «' + label + '», que continua o trabalho '
+                          'com as ferramentas e os ficheiros do projecto até ao fim deste pedido.' + ('\nBloqueio: ' + problem if problem else ''))[:6000]))
+        return True
+
+    def _ask_help_model(self, provider, model, args, count, steps, agent_ctx, output_dir, request='', maximum=help_model.MAX_CALLS):
+        """Pedido de apoio ao modelo de ajuda. Devolve (texto para o modelo da conversa, consumo de tokens)."""
+        label = (model.get('name') or model['id']) + ' · ' + (provider.get('name') or provider['id'])
+        question = str(args.get('pergunta') or '').strip()
+        files = args.get('ficheiros') or []
+        if isinstance(files, str):files = [files]
+        asked = ('Pergunta: ' + question + ('\nFicheiros pedidos: ' + ', '.join(str(f) for f in files) if files else ''))[:1500]
+        def step(body, ok):steps.append(dict(kind='tool', title=help_model.HELP_TOOL, body=body[:6000], ok=ok))
+        order = str(count) + (' de ' + str(maximum) if maximum else '')
+        if maximum and count > maximum:
+            step('Limite de ' + str(maximum) + ' pedidos de ajuda por pedido atingido; nada foi enviado.', False)
+            return 'Limite de pedidos de ajuda deste pedido atingido. Continua com o que já sabes ou explica ao utilizador o que te impede de avançar.', {}
+        # Sai do PC para um provedor externo e gasta créditos: passa pela aprovação (em modo automático segue sem perguntar).
+        if not self._approve('help', 'Pedir ajuda a ' + label, 'O que vai ser enviado para o provedor externo:\n' + asked, agent_ctx):
+            step('Pedido de ajuda a «' + label + '» recusado pelo utilizador; nada foi enviado.\n' + asked, False)
+            return 'O utilizador recusou o pedido de ajuda. Continua sozinho ou explica o que te impede de avançar.', {}
+        context = {**agent_ctx, 'base': str(output_dir)}
+        try:
+            result = help_model.ask(provider, model, args, lambda path: scoped_path(path, context), self._cancel_chat, request)
+        except Exception as exc:  # noqa: BLE001 — sem chave, sem rede, sem créditos: o modelo da conversa continua sozinho
+            step('Pedido de ajuda a «' + label + '» falhou: ' + _fmt_exc(exc) + '\n' + asked, False)
+            return 'O pedido de ajuda falhou (' + _fmt_exc(exc)[:300] + '). Continua sozinho ou explica ao utilizador o que te impede de avançar.', {}
+        notes = ('\nAvisos: ' + '; '.join(result['avisos'])) if result['avisos'] else ''
+        sent = ('\nFicheiros enviados: ' + ', '.join(result['enviados'])) if result['enviados'] else '\nFicheiros enviados: nenhum'
+        step('Pedido ' + order + ' a «' + label + '».\nPergunta: ' + question[:1200] + sent + notes + '\n\nResposta:\n' + result['texto'], result['ok'])
+        if not result['ok']:
+            return result['texto'] + notes, result['usage']
+        return ('Resposta do modelo de ajuda «' + label + '» (pedido ' + order + '). Aplica-a tu com as tuas ferramentas e confirma o resultado:\n\n'
+                + result['texto'] + notes), result['usage']
+
     def _handle_tool(self, cfg, tc, generated, steps, agent_ctx, meta_dir, output_dir) -> str:
         started = time.monotonic()
         before = len(steps)
@@ -820,6 +1122,27 @@ class ChatApi:
                 steps.append(dict(kind='validation',title=name,body=json.dumps(result,ensure_ascii=False)[:12000],ok=result.get('state','passed') in ('passed','no_checks')))
                 return json.dumps(result,ensure_ascii=False)
             except Exception as exc:return json.dumps({'error':str(exc)},ensure_ascii=False)
+        if name in ('browser_ver','ver_imagem','ver_janela') and str((tc.get('arguments') or {}).get('pergunta') or '').strip():
+            agent_ctx['_look_question']=str(tc['arguments']['pergunta']).strip()[:400]
+        if name=='licao_guardar':
+            import lessons
+            try:
+                result=lessons.add((tc.get('arguments') or {}).get('situacao'),(tc.get('arguments') or {}).get('licao'))
+                steps.append(dict(kind='memory',title='lição guardada',body=str((tc.get('arguments') or {}).get('licao'))[:400],ok=True));return json.dumps(result,ensure_ascii=False)
+            except (ValueError,OSError) as exc:
+                steps.append(dict(kind='memory',title='licao_guardar',body=str(exc),ok=False));return 'Erro em licao_guardar: %s' % exc
+        if name in ('sprites_cortar','sprites_juntar'):
+            if not agent_ctx.get('on'):return 'Erro em %s: Modo agente desativado.' % name
+            if agent_ctx.get('readonly'):return 'Erro em %s: Este agente só pode ler e analisar.' % name
+            return self._agent_sprites(name,tc.get('arguments') or {},agent_ctx,steps)
+        if name in ('assets_catalogar','assets_procurar'):
+            return self._agent_assets(name,tc.get('arguments') or {},agent_ctx,steps,meta_dir)
+        if name in ('binario_ver','binario_alterar','binario_anotar'):
+            if not agent_ctx.get('on'):return 'Erro em %s: Modo agente desativado.' % name
+            if agent_ctx.get('readonly') and name!='binario_ver':return 'Erro em %s: Este agente só pode ler e analisar.' % name
+            return self._agent_binary(name,tc.get('arguments') or {},agent_ctx,steps,meta_dir)
+        if name=='ver_janela':
+            return self._view_window(tc.get('arguments') or {},agent_ctx,meta_dir,steps)
         if name in ('processo_iniciar','processos_listar','processo_resultado','processo_cancelar'):
             try:
                 args=tc.get('arguments') or {}
@@ -864,7 +1187,7 @@ class ChatApi:
                 steps.append({"kind":"mcp","title":name,"body":str(exc),"ok":False})
                 return json.dumps({"error":str(exc)},ensure_ascii=False)
         if name in BROWSER_TOOLS:
-            return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps)
+            return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx)
         if name in LOCAL_TOOLS or name in RIG_TOOLS:
             return self._dispatch_local_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx, meta_dir, output_dir)
         if name in CODING_TOOLS:
@@ -892,7 +1215,135 @@ class ChatApi:
         clean['content']=content
         return clean
 
-    def _dispatch_browser_tool(self, name, args, steps):
+    def _agent_assets(self, name, args, agent_ctx, steps, meta_dir) -> str:
+        """Catálogo de assets do projecto: medir e descrever (assets_catalogar) e procurar (assets_procurar)."""
+        import asset_catalog
+        import project_images
+        import project_library
+        try:
+            if not agent_ctx.get('on'):
+                raise ValueError('Modo agente desativado.')
+            root = Path(agent_ctx.get('_guidance_root') or agent_ctx['base'])
+            catalog = asset_catalog.Catalog(meta_dir, root)
+            folder = str(args.get('pasta') or '.').strip() or '.'
+            if name == 'assets_procurar':
+                counts = catalog.counts()
+                if not counts['total']:
+                    return 'Ainda não há catálogo de assets neste projecto. Chama primeiro assets_catalogar.'
+                rows = catalog.search(str(args.get('texto') or ''), str(args.get('tipo') or ''), '' if folder == '.' else folder, args.get('limite') or 40)
+                steps.append(dict(kind='read', title='🎨 assets_procurar', body='%d resultado(s) para «%s»' % (len(rows), str(args.get('texto') or '')[:80]), ok=True))
+                if not rows:
+                    return 'Nada no catálogo com essas palavras (%d ficheiros catalogados, %d imagens descritas). Tenta outras palavras ou lista tudo sem «texto».' % (counts['total'], counts['descritas'])
+                return '\n'.join(rows) + '\n\n[As medidas são do ficheiro; a grelha «palpite» pode estar errada e as descrições são de um modelo. Confirma com ver_imagem o que for decisivo.]'
+            report = catalog.refresh(folder)
+            described = failed = 0
+            note = ''
+            pending = catalog.pending(folder)
+            adapter, provider, reader = agent_ctx.get('_describer') or (None, None, None)
+            if args.get('descrever') is False:
+                note = 'Descrições não pedidas.'
+            elif pending and reader is None:
+                note = 'Sem descrições: nem o modelo em uso nem outro do mesmo provedor leem imagens.'
+            elif pending:
+                limit = max(1, min(int(args.get('maximo') or 15), 40))
+                started = time.monotonic()
+                cancel = agent_ctx.get('_cancel_event') or self._cancel_chat
+                for relative in pending[:limit]:
+                    if cancel.is_set() or time.monotonic() - started > 240:   # cada descrição é um pedido ao modelo: há um teto de tempo por chamada
+                        break
+                    if project_library.is_secret(root / relative):
+                        continue
+                    self._stream_js("window.setStatusMessage && window.setStatusMessage('🎨 A descrever assets… %d/%d')" % (described + failed + 1, min(limit, len(pending))))
+                    try:
+                        shown = project_images.load(root / relative)
+                        entry = catalog.load()['ficheiros'].get(relative, {})
+                        known = asset_catalog.line(relative, entry)
+                        message = [dict(role='user', content=[dict(type='text', text=asset_catalog.DESCRIBE + '\nO que já se mediu: ' + known),
+                                                               dict(type='image_url', image_url=dict(url='data:%s;base64,%s' % (shown['mime'], base64.b64encode(shown['data']).decode())))])]
+                        text = (adapter(provider, reader, message, [], {}).get('content') or '').strip()
+                        if not text:
+                            raise ValueError('sem resposta')
+                        catalog.describe(relative, text)
+                        described += 1
+                    except Exception as exc:  # noqa: BLE001  (uma imagem que falha não pára as outras)
+                        failed += 1
+                        note = 'Última falha ao descrever (%s): %s' % (relative, str(exc)[:160])
+                        if failed >= 3 and not described:
+                            break   # o modelo de visão não está a responder: não vale a pena insistir nesta chamada
+            left = len(catalog.pending(folder))
+            counts = catalog.counts()
+            text = ('Catálogo de assets atualizado: %d ficheiros (%d imagens, %d sons, %d fontes); %d novos, %d alterados, %d retirados. '
+                    'Imagens descritas agora: %d; por descrever: %d.' % (counts['total'], counts['imagens'], counts['sons'], counts['fontes'], report['novos'], report['mudados'], report['retirados'], described, left))
+            if report.get('cheio'):
+                text += ' O catálogo parou nos %d ficheiros: cataloga por pastas.' % asset_catalog.MAX_FILES
+            if note:
+                text += ' ' + note
+            if left and described:
+                text += ' Chama assets_catalogar outra vez para descrever as que faltam, ou segue já com assets_procurar.'
+            steps.append(dict(kind='read', title='🎨 assets_catalogar', body=text[:600], ok=True))
+            return text + ' Usa assets_procurar para consultar.'
+        except Exception as exc:  # noqa: BLE001
+            steps.append(dict(kind='read', title='🎨 ' + name, body=str(exc)[:400], ok=False))
+            return 'Erro em %s: %s' % (name, exc)
+
+    def _borrowed_look(self, chat_adapter, provider, reader, message, steps, question="") -> dict:
+        """«Olhos emprestados»: o modelo de visão do provedor descreve a imagem ao modelo de conversa, que só lê texto."""
+        self._stream_js("window.setStatusMessage && window.setStatusMessage('🖼️ A ler a imagem…')")
+        described = browser_view.borrowed(chat_adapter, provider, reader, message, question)
+        ok = described.pop("_ok")
+        steps.append(dict(kind="tool", title="leitura da imagem", ok=ok, body=("A imagem foi descrita pelo modelo de visão (%s); o modelo em uso só lê texto." % (reader.get("name") or reader.get("id") or "visão"))
+                          if ok else described["content"][:400]))
+        return described
+
+    def _view_window(self, args, agent_ctx, meta_dir, steps) -> str:
+        """Mostra ao modelo a janela de um programa lançado com processo_iniciar. Só ver; só janelas de processos
+        descendentes dos que a app lançou neste projecto."""
+        import project_images
+        import window_view
+        try:
+            if not agent_ctx.get("on"):
+                raise ValueError("Modo agente desativado.")
+            if not browser_view.can_see(agent_ctx):
+                raise ValueError("O modelo em uso não lê imagens, por isso não pode ver a janela. O utilizador tem de escolher um modelo que leia imagens.")
+            wanted = str(args.get("id") or "").strip()
+            jobs = [load_command(meta_dir, wanted)] if wanted else [job for job in list_commands(meta_dir) if job.get("state") == "running"]
+            pids = [job["pid"] for job in jobs if job.get("pid") and job.get("state") == "running"]
+            if not pids:
+                raise ValueError("Esse processo já não está a correr." if wanted else "Não há nenhum processo teu a correr. Lança o programa com processo_iniciar e espera que a janela abra.")
+            rows = window_view.windows(window_view.family(pids))
+            if not rows:
+                raise ValueError("O programa está a correr mas ainda não tem nenhuma janela visível. Espera uns segundos e tenta outra vez; vê também processo_resultado, pode ter dado erro ao arrancar.")
+            pick = str(args.get("janela") or "").strip().lower()
+            chosen = next((row for row in rows if pick in row["title"].lower()), None) if pick else rows[0]
+            if chosen is None:
+                raise ValueError("Nenhuma janela com esse título. Janelas abertas: " + "; ".join("«%s»" % row["title"] for row in rows[:8]))
+            shown = project_images.shape(window_view.grab(chosen["hwnd"]))
+            name = "janela «%s»" % (chosen["title"] or "sem título")
+            agent_ctx.setdefault("_seen_images", []).append((shown, name, ""))
+            others = [row["title"] for row in rows if row is not chosen]
+            text = ("A %s segue como imagem na mensagem a seguir a este resultado (%d×%d píxeis). " % (name, shown["original"][0], shown["original"][1]) +
+                    ("O programa tem mais janelas: " + "; ".join("«%s»" % title for title in others[:6]) + ". " if others else "") + "Só a podes ver; não há rato nem teclado nesta janela.")
+            steps.append(dict(kind="read", title="🪟 " + name, body="%d×%d píxeis" % tuple(shown["original"]), ok=True))
+            return text
+        except Exception as exc:  # noqa: BLE001
+            steps.append(dict(kind="read", title="🪟 ver_janela", body=str(exc), ok=False))
+            return "Erro em ver_janela: " + str(exc)
+
+    @staticmethod
+    def _is_rig_admin(url) -> bool:
+        """A página de administração da rig tem a sessão de administrador aberta: o agente não corre código lá."""
+        try:
+            import rig
+            from urllib.parse import urlsplit
+            lan = ((rig.find(config.load_config()) or {}).get("rig_lan") or "").strip()
+            if not lan:
+                return False
+            page, home = urlsplit(url), urlsplit(lan if "://" in lan else "http://" + lan)
+            return page.netloc.lower() == home.netloc.lower() and page.path.rstrip("/").startswith("/admin")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _dispatch_browser_tool(self, name, args, steps, agent_ctx=None):
         try:
             if self._window is None or sys.platform != "win32":
                 raise RuntimeError("O browser integrado não está disponível nesta sessão.")
@@ -900,7 +1351,104 @@ class ChatApi:
             if not opened.get("ok"):
                 raise RuntimeError(opened.get("error"))
             self._window.evaluate_js("window.showBrowserForAgent(); true")
-            if name in ("browser_abrir", "browser_ler"):
+            button = {"esquerdo": "left", "direito": "right", "meio": "middle"}.get(args.get("botao") or "esquerdo")
+            if not button:
+                raise ValueError("Botão inválido: usa esquerdo, direito ou meio.")
+            double = args.get("duplo") is True
+            wheel = name == "browser_deslocar" and args.get("x") is not None and args.get("y") is not None
+            if name in ("browser_ver", "browser_clicar_ponto") or wheel:
+                # Ver a página como imagem e clicar por coordenadas (jogos em canvas): a captura segue numa mensagem à parte.
+                if not browser_view.can_see(agent_ctx):
+                    raise RuntimeError(browser_view.NO_VISION)
+                grid = args.get("grelha", True) is not False
+                if name == "browser_clicar_ponto":
+                    self._browser.click_point(args.get("x"), args.get("y"), args.get("x2"), args.get("y2"), button=button, double=double)
+                elif wheel:
+                    self._browser.wheel(args.get("x"), args.get("y"), args.get("pixels", 600), args.get("horizontal", 0))
+                zone = [args.get(key) for key in ("x", "y", "largura", "altura")] if name == "browser_ver" and args.get("largura") is not None else None
+                if zone is not None and None in zone:
+                    raise ValueError("Para ampliar uma zona indica x, y, largura e altura (em píxeis da última captura).")
+                shot = self._browser.capture(grid=grid, zone=zone) if zone is not None else self._browser.capture(grid=grid)
+                if agent_ctx is not None:
+                    agent_ctx.setdefault('_browser_shots', []).append(shot)
+                done = (("Arrastado de (%s, %s) a (%s, %s). " % (args.get("x"), args.get("y"), args.get("x2"), args.get("y2")) if args.get("x2") is not None and args.get("y2") is not None
+                         else "%s em (%s, %s). " % ({"left": "Clicado", "right": "Clique direito", "middle": "Clique do meio"}[button] + (" duas vezes" if double else ""), args.get("x"), args.get("y")))
+                        if name == "browser_clicar_ponto" else "Roda do rato em (%s, %s): %s píxeis. " % (args.get("x"), args.get("y"), args.get("pixels", 600)) if wheel else "")
+                result = {"url": shot["url"], "title": shot["title"], "resultado": browser_view.ZOOMED % (shot["width"], shot["height"], *zone, shot.get("zoom", "")) if zone is not None
+                          else done + browser_view.describe(shot, grid)}
+            elif name == "browser_executar_js":
+                page = self._browser.state()
+                if self._is_rig_admin(page.get("url", "")):
+                    raise RuntimeError("Não corro código na página de administração da rig: tem a sessão de administrador aberta.")
+                result = {"url": page.get("url", ""), "title": page.get("title", ""), "resultado": self._browser.evaluate(args.get("codigo", ""))}
+            elif name == "browser_ecra":
+                import embedded_browser
+                size = args.get("tamanho")
+                if size == "normal" or (not size and not args.get("largura")):
+                    width, height = self._browser.emulate()
+                elif size:
+                    if size not in embedded_browser.SCREENS:
+                        raise ValueError("Tamanho desconhecido: usa telemovel, tablet, portatil ou normal.")
+                    width, height = self._browser.emulate(*embedded_browser.SCREENS[size])
+                else:
+                    width, height = self._browser.emulate(args.get("largura"), args.get("altura") or 0, int(args.get("largura") or 0) < 700)
+                done = "A página está agora com %d×%d píxeis%s. " % (width, height, " (o tamanho do painel)" if size == "normal" or (not size and not args.get("largura")) else "")
+                if (agent_ctx or {}).get("_vision", True):
+                    shot = self._browser.capture(grid=True)
+                    if agent_ctx is not None:
+                        agent_ctx.setdefault("_browser_shots", []).append(shot)
+                    result = {"url": shot["url"], "title": shot["title"], "resultado": done + browser_view.describe(shot, True)}
+                else:
+                    result = {**self._browser.read(), "resultado": done}
+            elif name == "browser_sequencia":
+                if not browser_view.can_see(agent_ctx):
+                    raise RuntimeError(browser_view.NO_VISION)
+                frames = self._browser.frames(args.get("capturas") or 4, args.get("intervalo") or 0.3)
+                shot = browser_view.contact_sheet(frames)
+                if agent_ctx is not None:
+                    agent_ctx.setdefault("_browser_shots", []).append(shot)
+                moments = ", ".join("%.1f" % moment for moment, _shot in frames)
+                result = {"url": shot["url"], "title": shot["title"], "resultado": browser_view.SEQUENCE % (len(frames), moments)}
+            elif name == "browser_consola":
+                rows = self._browser.console(clear=args.get("limpar") is True, only_errors=args.get("so_erros") is True)
+                page = self._browser.state()
+                result = {"url": page.get("url", ""), "title": page.get("title", ""), "total": len(rows), "mensagens": rows[-60:]}
+                if not rows:
+                    result["nota"] = "A consola está vazia: a página não escreveu nada nem deu erros desde que carregou."
+                elif len(rows) > 60:
+                    result["nota"] = "Só as 60 mais recentes."
+            elif name == "browser_esperar":
+                import time
+                until = time.monotonic() + max(0.2, min(30.0, float(args.get("segundos") or 1)))
+                while time.monotonic() < until and not self._cancel_chat.is_set():
+                    time.sleep(0.1)
+                if (agent_ctx or {}).get("_vision", True):
+                    shot = self._browser.capture(grid=True)
+                    if agent_ctx is not None:
+                        agent_ctx.setdefault("_browser_shots", []).append(shot)
+                    result = {"url": shot["url"], "title": shot["title"], "resultado": browser_view.describe(shot, True)}
+                else:
+                    result = self._browser.read()
+            elif name == "browser_tecla" and args.get("texto"):
+                self._browser.type_text(args.get("texto"), args.get("ref", ""))
+                result = self._browser.interact("key", key=args["tecla"]) if args.get("tecla") else self._browser.read()
+            elif name == "browser_abas":
+                action = args.get("acao")
+                if action == "nova":
+                    self._browser.new_tab(self._browser_url(args.get("url", "")))
+                elif action == "mudar":
+                    self._browser.select_tab(args.get("aba", ""))
+                elif action == "fechar":
+                    self._browser.close_tab(args.get("aba", ""))
+                elif action != "listar":
+                    raise ValueError("Ação de abas inválida: usa listar, nova, mudar ou fechar.")
+                rows = self._browser.tab_list()
+                current = next((row for row in rows if row["active"]), {})
+                result = {"url": current.get("url", ""), "title": current.get("title", ""), "aba_atual": current.get("id", ""),
+                          "abas": [{"id": row["id"], "titulo": row["title"], "url": row["url"], "atual": row["active"]} for row in rows]}
+                if action in ("nova", "mudar"):
+                    result["nota"] = "As ferramentas do browser trabalham agora nesta aba; lê-a com browser_ler ou browser_ver."
+            elif name in ("browser_abrir", "browser_ler"):
                 result = self._browser.read()
             elif name == "browser_navegar":
                 action = {"voltar":"back","avancar":"forward","recarregar":"reload"}.get(args.get("acao"))
@@ -912,7 +1460,14 @@ class ChatApi:
                 result = self._browser.read()
             else:
                 action = {"browser_clicar":"click","browser_escrever":"fill","browser_tecla":"key","browser_deslocar":"scroll"}[name]
-                result = self._browser.interact(action,ref=args.get("ref", ""),text=args.get("texto", ""),key=args.get("tecla", ""),amount=args.get("pixels",600))
+                result = self._browser.interact(action,ref=args.get("ref", ""),text=args.get("texto", ""),key=args.get("tecla", ""),amount=args.get("pixels",600),button=button,double=double)
+            if name != "browser_consola" and isinstance(result, dict):
+                try:
+                    errors = self._browser.error_count()
+                except Exception:  # noqa: BLE001
+                    errors = 0
+                if errors:
+                    result["erros_na_consola"] = "%d erro(s) na consola desta página; vê-os com browser_consola." % errors
             steps.append({"kind":"browser","title":name,"body":result.get("url", "") + "\n" + result.get("title", ""),"ok":True})
             return json.dumps(result,ensure_ascii=False)
         except Exception as exc:
@@ -924,6 +1479,12 @@ class ChatApi:
             context = {**agent_ctx, "base":str(output_dir)}
             if name == "git_consultar":
                 result = git_query(args, context)
+            elif name == "pesquisar_web":
+                import web_search
+                rows = web_search.search(args.get("consulta", ""), args.get("resultados") or 6)
+                result = {"consulta": args.get("consulta", ""), "resultados": rows}
+                if not rows:
+                    result["nota"] = "Sem resultados. Tenta outras palavras, ou menos palavras."
             elif name.startswith("sqlite_"):
                 path = scoped_path(args.get("caminho", ""), context)
                 write = name == "sqlite_executar"
@@ -952,6 +1513,10 @@ class ChatApi:
                     result = store.search(consulta,args.get("limite",20),query_vector=qv,signature=signature or "")
                 elif name == "conhecimento_ler": result = store.read(args.get("id"))
                 else: result = store.forget(args.get("id"))
+            elif name == "biblioteca_procurar":
+                result = self._library().search(args.get("pesquisa", ""), args.get("limite", 8), args.get("projecto", ""))
+            elif name == "biblioteca_ler":
+                result = self._library().read(args.get("projecto", ""), args.get("caminho", ""), args.get("linha", 1), args.get("limite", 200))
             elif name == "rig_executar":
                 result = self._rig_execute(args, agent_ctx)
             elif name == "rig_temp_listar":

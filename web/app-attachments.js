@@ -74,7 +74,7 @@ function addAttachmentFiles(files) {
       continue;
     }
     attachmentReads++;
-    el.btnSend.disabled = true;
+    el.btnSend.disabled = !chatBusy;
     const reader = new FileReader();
     reader.onload = () => {
       const dataURL = String(reader.result || "");
@@ -86,7 +86,7 @@ function addAttachmentFiles(files) {
     reader.onerror = () => showError(`Não foi possível ler ${file.name}.`);
     reader.onloadend = () => {
       attachmentReads--;
-      el.btnSend.disabled = chatBusy || attachmentReads > 0;
+      el.btnSend.disabled = !chatBusy && attachmentReads > 0;
     };
     reader.readAsDataURL(file);
   }
@@ -350,6 +350,7 @@ async function refreshBrowserState() {
     if (!result.ok) return;
     if (result.url && result.url !== "about:blank" && document.activeElement !== $("#browser-url")) $("#browser-url").value = result.url;
     $("#browser-title").textContent = result.title || "Nova aba";
+    document.dispatchEvent(new CustomEvent("browser-state", {detail: result}));  // as abas desenham-se em browser-tabs.js
     $("#browser-back").disabled = !result.back;
     $("#browser-forward").disabled = !result.forward;
     const status = $("#browser-status");

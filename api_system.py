@@ -77,17 +77,26 @@ class SystemApi:
     # ------------------------------------------------------------------ #
     # Browser integrado
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _browser_url(url) -> str:
+        """Endereço escrito pelo utilizador ou pelo agente → URL HTTP(S) completo ('' fica ''). ValueError se não servir."""
+        url = (url or "").strip()
+        if re.match(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", url, re.I):
+            url = "http://" + url
+        elif url and not urlsplit(url).scheme:
+            url = "https://" + url
+        parsed = urlsplit(url)
+        if url and (parsed.scheme not in ("http", "https") or not parsed.hostname):
+            raise ValueError("Introduz um endereço HTTP ou HTTPS válido.")
+        return url
+
     def open_browser(self, url: str = "") -> dict:
         """Abre/navega o browser integrado à direita da conversa."""
         try:
-            url = (url or "").strip()
-            if re.match(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(/|$)", url, re.I):
-                url = "http://" + url
-            elif url and not urlsplit(url).scheme:
-                url = "https://" + url
-            parsed = urlsplit(url)
-            if url and (parsed.scheme not in ("http", "https") or not parsed.hostname):
-                return _err("Introduz um endereço HTTP ou HTTPS válido.")
+            try:
+                url = self._browser_url(url)
+            except ValueError as exc:
+                return _err(str(exc))
             if self._browser is None:
                 from embedded_browser import EmbeddedBrowser
                 self._browser = EmbeddedBrowser(self._window)
@@ -381,6 +390,24 @@ class SystemApi:
         except Exception as exc:
             return _err(_fmt_exc(exc))
 
+    def browser_tab(self, action: str, value: str = "") -> dict:
+        """Abas do browser integrado: «new» (value = URL opcional), «select» e «close» (value = id da aba)."""
+        try:
+            if action not in ("new", "select", "close"):
+                return _err("Ação de aba inválida.")
+            if self._browser is None or not self._browser.tabs:  # ainda sem browser: abrir já é a primeira aba
+                opened = self.open_browser(value if action == "new" else "")
+                return opened if not opened.get("ok") else self.browser_state()
+            if action == "new":
+                self._browser.new_tab(self._browser_url(value))
+            elif action == "select":
+                self._browser.select_tab(value)
+            else:
+                self._browser.close_tab(value)
+            return self.browser_state()
+        except Exception as exc:
+            return _err(str(exc) if isinstance(exc, ValueError) else _fmt_exc(exc))
+
     def browser_state(self) -> dict:
         try:
             return _ok(**(self._browser.state() if self._browser else {}))
@@ -557,31 +584,101 @@ class SystemApi:
             self._remote_control = remote
         return remote
 
+    def _remote_status(self, status: dict) -> dict:
+        """O estado do servidor mais a preferência «ligar ao abrir a app» (o painel mostra as duas coisas)."""
+        import windows_startup
+        try:
+            startup = windows_startup.status()
+        except OSError:
+            startup = dict(available=False, on=False)
+        prefs = config.load_config().get('preferences', {})
+        awake = self._remote_awake(bool(status.get('running')) and prefs.get('remote_keep_awake', True))
+        return dict(status, autostart=bool(prefs.get('remote_autostart')), startup=startup,
+                    keep_awake=bool(prefs.get('remote_keep_awake', True)), awake=awake)
+
+    def _remote_awake(self, wanted: bool) -> bool:
+        """Acerta o pedido «não suspender» com o que devia estar (acesso ligado e opção marcada); devolve se está ativo."""
+        keeper = getattr(self, '_keep_awake', None)
+        if keeper is None:
+            import keep_awake
+            keeper = self._keep_awake = keep_awake.KeepAwake()
+        try:
+            return keeper.set(bool(wanted))
+        except Exception:
+            return False
+
+    def _remote_autostart(self) -> bool:
+        """Chamado uma vez no arranque da app: liga o acesso remoto se o utilizador o pediu nas preferências. Nunca falha o arranque."""
+        try:
+            if not config.load_config().get('preferences', {}).get('remote_autostart'):
+                return False
+            self._remote_status(self._remote_server().start())  # também pede ao Windows para não suspender, se a opção estiver marcada
+            return True
+        except Exception:
+            return False
+
     def get_remote_control(self) -> dict:
         """Estado do acesso remoto: ligado ou não, endereços, código de emparelhamento e dispositivos. Só lê."""
         try:
-            return _ok(**self._remote_server().status())
+            return _ok(**self._remote_status(self._remote_server().status()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def set_remote_autostart(self, on: bool) -> dict:
+        """Guarda se o acesso remoto se liga sozinho quando a app abre (escolha do utilizador). Não liga nem desliga nada agora."""
+        try:
+            cfg = config.load_config()
+            cfg.setdefault('preferences', {})['remote_autostart'] = bool(on)
+            config.save_config(cfg)
+            return _ok(**self._remote_status(self._remote_server().status()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def set_remote_keep_awake(self, on: bool) -> dict:
+        """Guarda se o PC fica impedido de suspender enquanto o acesso remoto está ligado (escolha do utilizador) e aplica-o já."""
+        try:
+            cfg = config.load_config()
+            cfg.setdefault('preferences', {})['remote_keep_awake'] = bool(on)
+            config.save_config(cfg)
+            return _ok(**self._remote_status(self._remote_server().status()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def set_windows_startup(self, on: bool) -> dict:
+        """Põe ou tira a app do arranque do Windows (entrada do utilizador no registo; escolha dele no painel). Só na app instalada."""
+        try:
+            import windows_startup
+            windows_startup.set_on(bool(on))
+            return _ok(**self._remote_status(self._remote_server().status()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def diagnose_remote_control(self) -> dict:
+        """Verifica deste PC o que pode impedir o telemóvel de entrar (servidor, endereços, tipo de rede, firewall). Só lê; demora uns segundos."""
+        try:
+            import remote_diagnosis
+            return _ok(checks=remote_diagnosis.run(self._remote_server().status()))
         except Exception as exc:
             return _err(str(exc))
 
     def start_remote_control(self) -> dict:
         """Liga o acesso remoto (pedido explícito do utilizador). Abre uma porta na rede local até ser desligado ou a app fechar."""
         try:
-            return _ok(**self._remote_server().start())
+            return _ok(**self._remote_status(self._remote_server().start()))
         except Exception as exc:
             return _err(str(exc))
 
     def stop_remote_control(self) -> dict:
         """Desliga o acesso remoto (fecha a porta). Os dispositivos emparelhados ficam lembrados; usa ``forget_remote_devices`` para os cortar."""
         try:
-            return _ok(**self._remote_server().stop())
+            return _ok(**self._remote_status(self._remote_server().stop()))
         except Exception as exc:
             return _err(str(exc))
 
     def forget_remote_devices(self) -> dict:
         """Esquece todos os dispositivos emparelhados: cada um terá de voltar a emparelhar com o código (pedido do utilizador)."""
         try:
-            return _ok(**self._remote_server().forget_devices())
+            return _ok(**self._remote_status(self._remote_server().forget_devices()))
         except Exception as exc:
             return _err(str(exc))
 

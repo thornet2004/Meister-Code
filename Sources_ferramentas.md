@@ -2,19 +2,19 @@
 
 **Ficheiro gerado** a partir de `tools_manifest.json` (`python tool_installer.py fontes`). Não editar à mão: corrige-se o manifesto e gera-se de novo.
 
-O pacote de distribuição não leva as ferramentas; a app instala-as a partir destas origens, com versões e SHA-256 fixos. Manifesto revisto a 2026-11-24.
+O pacote de distribuição não leva as ferramentas; a app instala-as a partir destas origens, com versões e SHA-256 fixos. Manifesto revisto a 2026-12-11.
 
 ## Resumo
 
-- 47 entradas (núcleo incluído), cerca de 9672 MB depois de instaladas e 2396 MB de downloads.
-- **46 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
+- 55 entradas (núcleo incluído), cerca de 10190 MB depois de instaladas e 2601 MB de downloads.
+- **54 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
 - Todas têm o repositório ou a origem indicados. Nem todos os downloads vêm do GitHub: cada endereço está escrito por extenso.
 
 | Grupo | O que é | Entradas | Instaladas ocupam |
 |---|---|---|---|
 | N | Núcleo partilhado: é instalado primeiro, as ferramentas dependem dele | 5 | 1200 MB |
-| A | Arquivo portátil com SHA-256 fixo | 15 | 5227 MB |
-| B | Binário do site oficial do projeto (o repositório está no GitHub, o download não) | 5 | 1830 MB |
+| A | Arquivo portátil com SHA-256 fixo | 20 | 5413 MB |
+| B | Binário do site oficial do projeto (o repositório está no GitHub, o download não) | 8 | 2162 MB |
 | C | Só código-fonte de um commit fixo do GitHub (não é um executável instalado) | 5 | 468 MB |
 | D | Pacote Python no ambiente partilhado (PyPI) | 9 | 837 MB |
 | E | Acrescentadas a pedido do utilizador (19/11/2026): só descarregadas, ainda sem integração na app | 8 | 110 MB |
@@ -76,9 +76,9 @@ Bibliotecas Python que as ferramentas partilham (porta série, CAN, Modbus, imag
 
 - Nota: Ficheiros .whl do PyPI, cada um com SHA-256, instalados sem rede e sem resolver dependências (--no-index --no-deps). Dão as ferramentas do grupo D.
 
-### Servidores LSP (núcleo, 7 pacotes npm)
+### Servidores LSP (núcleo, 8 pacotes npm)
 
-Servidores de linguagem para Python, JavaScript/TypeScript, HTML, CSS, JSON, Bash, YAML e PHP. Dão ao agente os erros reais do código, definições e referências.
+Servidores de linguagem para Python, JavaScript/TypeScript, HTML, CSS, JSON, Bash, YAML, PHP e Dockerfile. Dão ao agente os erros reais do código, definições e referências.
 
 - Pasta: `Ferramentas/_Runtime/lsp` · instalada ocupa: 236 MB
 - Origem: <https://registry.npmjs.org>
@@ -214,13 +214,13 @@ Skill de engenharia inversa de Android, com guia e scripts (jadx, Vineflower, de
 
 Reverse Engineer Anything: agentes de engenharia inversa em Node. Serve para analisar aplicações, JavaScript/Electron, .NET, capturas HAR e binários.
 
-- Pasta: `Ferramentas/REA` · instalada ocupa: 239 MB · versão: 6.8.0
+- Pasta: `Ferramentas/REA` · instalada ocupa: 239 MB · versão: 7.2.0
 - Origem: <https://github.com/morluto/rea>
 - Instalação pela app: **automática**
 - Download — Node 24.22.1 (36 MB): <https://nodejs.org/dist/v24.22.1/node-v24.22.1-win-x64.zip>  
   SHA-256 `d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5` (do ficheiro descarregado; sem confirmação do editor)
-- Passo local — instalar o pacote rea-agents 6.8.0 (`npm-ci`)
-- Nota: Pacote npm rea-agents 6.8.0 (npm ci com o package-lock.json que vem com a app, sem scripts) e Node próprio. As análises com Ghidra e Java usam o Ghidra e o JDK do ClassRevive, se estiverem instalados.
+- Passo local — instalar o pacote rea-agents 7.2.0 (`npm-ci`)
+- Nota: Pacote npm rea-agents 7.2.0 (npm ci com o package-lock.json que vem com a app, sem scripts) e Node próprio. As análises com Ghidra e Java usam o Ghidra e o JDK do ClassRevive, se estiverem instalados.
 
 ### Whisper (voz para texto, local)
 
@@ -281,7 +281,103 @@ Servidor de linguagem para Rust. Serve para a app mostrar erros e avisos nos fic
   SHA-256 `dbf0c36ec54cf727d34cc40c9994fe71b7d52e3c28a3112c3deca1aba46fbc8f` (confirmado pelo editor)
 - Nota: Usado diretamente pela app; não precisa de estar no PATH. Para analisar um projeto precisa do cargo, que vem com o Rust (rustup) e não é instalado pela app.
 
+### ShellCheck (erros em scripts Bash)
+
+Analisador de scripts de shell. Com ele o servidor Bash da app passa a devolver erros e avisos nos ficheiros .sh; sem ele só há navegação.
+
+- Pasta: `Ferramentas/ShellCheck` · instalada ocupa: 8 MB · versão: 0.12.0
+- Origem: <https://github.com/koalaman/shellcheck>
+- Instalação pela app: **automática**
+- Licença: GPL-3.0-or-later
+- Download — ShellCheck 0.12.0 para Windows (2 MB): <https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.zip>  
+  SHA-256 `42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507` (confirmado pelo editor)
+- Nota: Usado diretamente pela app; não precisa de estar no PATH.
+
+### lua-language-server (Lua · LSP)
+
+Servidor de linguagem para Lua. Serve para a app mostrar erros e avisos nos ficheiros .lua (jogos em LÖVE, scripts, mods) e para o agente os consultar com lsp_diagnosticos.
+
+- Pasta: `Ferramentas/LuaLS` · instalada ocupa: 23 MB · versão: 3.19.2
+- Origem: <https://github.com/LuaLS/lua-language-server>
+- Instalação pela app: **automática**
+- Licença: MIT
+- Download — lua-language-server 3.19.2 para Windows x64 (4 MB): <https://github.com/LuaLS/lua-language-server/releases/download/3.19.2/lua-language-server-3.19.2-win32-x64.zip>  
+  SHA-256 `4a3dc851b3b31e7b75a23f645d1ba4a2137579a55f5fa4edbb17a3e2a6254044` (confirmado pelo editor)
+- Nota: Usado diretamente pela app; não precisa de estar no PATH.
+
+### marksman (Markdown · LSP)
+
+Servidor de linguagem para Markdown. Serve para a app assinalar ligações partidas entre documentos e títulos repetidos nos ficheiros .md.
+
+- Pasta: `Ferramentas/Marksman` · instalada ocupa: 20 MB · versão: 2026-02-08
+- Origem: <https://github.com/artempyanykh/marksman>
+- Instalação pela app: **automática**
+- Licença: MIT
+- Download — marksman 2026-02-08 para Windows (20 MB): <https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman.exe>  
+  SHA-256 `a6d05beb08ebe41b0a9f09c98a438540421436fa5531424c22e0bb1d22529705` (confirmado pelo editor)
+- Nota: Usado diretamente pela app; não precisa de estar no PATH.
+
+### taplo (TOML · LSP)
+
+Servidor de linguagem para TOML. Serve para a app mostrar erros de sintaxe nos ficheiros .toml (pyproject.toml, Cargo.toml, configurações).
+
+- Pasta: `Ferramentas/Taplo` · instalada ocupa: 14 MB · versão: 0.10.0
+- Origem: <https://github.com/tamasfe/taplo>
+- Instalação pela app: **automática**
+- Licença: MIT
+- Download — taplo 0.10.0 para Windows x64 (5 MB): <https://github.com/tamasfe/taplo/releases/download/0.10.0/taplo-windows-x86_64.zip>  
+  SHA-256 `1615eed140039bd58e7089109883b1c434de5d6de8f64a993e6e8c80ca57bdf9` (do ficheiro descarregado; sem confirmação do editor)
+- Nota: Usado diretamente pela app; não precisa de estar no PATH.
+
+### OmniSharp (C# · LSP)
+
+Servidor de linguagem para C#. Serve para a app mostrar erros e avisos nos ficheiros .cs. Só funciona com o .NET SDK instalado no PC, que a app não instala.
+
+- Pasta: `Ferramentas/OmniSharp` · instalada ocupa: 121 MB · versão: 2.0.0
+- Origem: <https://github.com/OmniSharp/omnisharp-roslyn>
+- Instalação pela app: **automática**
+- Licença: MIT
+- Download — OmniSharp 2.0.0 para Windows x64 (51 MB): <https://github.com/OmniSharp/omnisharp-roslyn/releases/download/v2.0.0/omnisharp-win-x64.zip>  
+  SHA-256 `05e961233b4b620f46e6bd46d762122e3008f49b01e6fd31c8d7a70e917f7bfb` (confirmado pelo editor)
+- Nota: Usado diretamente pela app. Para analisar um projeto precisa do .NET SDK (dotnet), que não é instalado pela app.
+
 ## Grupo B — Binário do site oficial do projeto (o repositório está no GitHub, o download não)
+
+### Eclipse JDT (Java · LSP)
+
+Servidor de linguagem para Java. Serve para a app mostrar erros e avisos nos ficheiros .java. Precisa de Java 21 ou mais recente: usa o do PC ou o JDK que vem com a ferramenta ClassRevive.
+
+- Pasta: `Ferramentas/JDTLS` · instalada ocupa: 53 MB · versão: 1.64.0
+- Origem: <https://github.com/eclipse-jdtls/eclipse.jdt.ls>
+- Instalação pela app: **automática**
+- Licença: EPL-2.0
+- Download — Eclipse JDT Language Server 1.64.0 (48 MB): <https://download.eclipse.org/jdtls/milestones/1.64.0/jdt-language-server-1.64.0-202612071418.tar.gz>  
+  SHA-256 `3621cbc4649c676873676bfde8bcf07bf3ed08da19e04bd98ab8aff5debdf6fd` (confirmado pelo editor)
+- Nota: Usado diretamente pela app com o Java do PC. O primeiro arranque num projeto demora (meio minuto ou mais); o que o servidor escreve fica na pasta temporária do Windows.
+
+### Go (linguagem, para o gopls)
+
+A linguagem Go (compilador e ferramentas). A app usa-a para compilar e correr o gopls, o servidor de linguagem de Go; também fica disponível para os teus projectos em Go.
+
+- Pasta: `Ferramentas/Go` · instalada ocupa: 236 MB · versão: 1.27.5
+- Origem: <https://github.com/golang/go>
+- Instalação pela app: **automática**
+- Licença: BSD-3-Clause
+- Download — Go 1.27.5 para Windows x64 (76 MB): <https://go.dev/dl/go1.27.5.windows-amd64.zip>  
+  SHA-256 `d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847` (confirmado pelo editor)
+- Nota: Não é posto no PATH do Windows: a app usa-o a partir da pasta da ferramenta.
+
+### gopls (Go · LSP)
+
+Servidor de linguagem para Go. Serve para a app mostrar erros e avisos nos ficheiros .go. O projeto não publica executáveis: é compilado no teu PC com o Go da lista, o que demora alguns minutos.
+
+- Pasta: `Ferramentas/Gopls` · instalada ocupa: 43 MB · versão: 0.24.0
+- Origem: <https://github.com/golang/tools>
+- Instalação pela app: **automática**
+- Licença: BSD-3-Clause
+- Depende de: Go
+- Passo local — compilar o gopls 0.24.0 (versões e SHA de todos os módulos fixos pelo go.sum que vem com a app) (`go-build`)
+- Nota: Compilado no PC com o Go da lista. Os módulos vêm de proxy.golang.org e o Go recusa os que não baterem com o go.sum da app. O gopls corre sem ir à Internet: módulos em falta num projeto não são descarregados.
 
 ### GIMP + MCP
 

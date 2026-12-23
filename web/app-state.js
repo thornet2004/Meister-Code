@@ -14,7 +14,7 @@ const state = {
   kinds: [],
   kindCaps: {},
   kindDetails: {},
-  selections: { chat: {}, image: {}, video: {}, audio: {} },
+  selections: { chat: {}, image: {}, video: {}, audio: {}, help: {} },
   preferences: {},
   outputDir: "",
   configPath: "",

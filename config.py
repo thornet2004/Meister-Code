@@ -242,6 +242,14 @@ def default_config() -> dict:
                 # Comandos com padrões perigosos (command_safety) pedem sempre
                 # confirmação, mesmo em "auto" ou depois de "permitir na sessão".
                 "confirm_dangerous": True,
+                # Depois de alterar ficheiros, o modelo relê as alterações uma vez antes de dar o trabalho por feito.
+                "final_review": True,
+                # Ao terceiro ficheiro alterado sem lista de tarefas, o modelo é avisado (uma vez) para escrever o plano.
+                "plan_first": True,
+                # Depois de mexer numa página ou num jogo, o modelo é mandado (uma vez) correr e olhar antes de dar por feito.
+                "look_first": True,
+                # O modelo guarda lições do que falhou e recebe as que se parecem com o pedido.
+                "learn": True,
             },
         },
     }
@@ -262,6 +270,10 @@ def normalize_agent(prefs: dict) -> dict:
         "scope": ag.get("scope") if ag.get("scope") in _AGENT_SCOPES else base["scope"],
         "approval": ag.get("approval") if ag.get("approval") in _AGENT_APPROVALS else base["approval"],
         "confirm_dangerous": bool(ag.get("confirm_dangerous", base["confirm_dangerous"])),
+        "final_review": bool(ag.get("final_review", base["final_review"])),
+        "plan_first": bool(ag.get("plan_first", base["plan_first"])),
+        "look_first": bool(ag.get("look_first", base["look_first"])),
+        "learn": bool(ag.get("learn", base["learn"])),
     }
     prefs["agent"] = out
     return out
