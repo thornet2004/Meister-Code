@@ -278,7 +278,7 @@ class CodeApi:
         return text
 
     def _agent_binary(self, name, args, agent_ctx, steps, meta_dir=None) -> str:
-        """binario_ver (cabeçalho, hex, textos, procurar, desmontar, notas), binario_alterar (trocar bytes, com cópia do original) e binario_anotar (caderno)."""
+        """binario_ver (cabeçalho, hex, textos, procurar, desmontar, verificacao, notas), binario_alterar (trocar bytes ou recalcular a verificação, com cópia do original) e binario_anotar (caderno)."""
         import binary_tools
         import project_library
         caminho = args.get("caminho", "")
@@ -293,8 +293,16 @@ class CodeApi:
                 raise ValueError("Não é um ficheiro: " + str(target))
             if project_library.is_secret(path):
                 raise ValueError("Esse ficheiro parece guardar segredos; não o mostro.")
-            if name == "binario_alterar":
-                detail = "%s\noffset %s: «%s» → «%s»" % (_rel(target, agent_ctx), args.get("offset"), args.get("esperado"), args.get("hex"))
+            if name == "binario_alterar" and args.get("verificacao"):   # recalcular o campo de verificação com a fórmula achada
+                binary_tools._formula(args.get("verificacao"))
+                if not self._approve("write", "Recalcular a verificação de um ficheiro", "%s\nfórmula %s" % (_rel(target, agent_ctx), args.get("verificacao")), agent_ctx):
+                    steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
+                    return "Ação recusada pelo utilizador: alterar bytes de " + _rel(target, agent_ctx) + "."
+                result = binary_tools.checksum_fix(path, args.get("verificacao"))
+                if meta_dir:
+                    binary_tools.log_patch(meta_dir, path, result)
+            elif name == "binario_alterar":
+                detail ="%s\noffset %s: «%s» → «%s»" % (_rel(target, agent_ctx), args.get("offset"), args.get("esperado"), args.get("hex"))
                 binary_tools.parse_hex(args.get("hex")), binary_tools.parse_hex(args.get("esperado")), binary_tools.number(args.get("offset"))
                 if not self._approve("write", "Alterar bytes de um ficheiro", detail, agent_ctx):
                     steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
@@ -321,8 +329,17 @@ class CodeApi:
                 result = binary_tools.find(path, args.get("hex"), args.get("texto"), args.get("offset"), args.get("limite"))
             elif action == "desmontar":
                 result = binary_tools.disassemble(path, args.get("offset"), args.get("tamanho"), args.get("arch"))
+            elif action == "verificacao":
+                others = []
+                for item in ([args.get("exemplos")] if isinstance(args.get("exemplos"), str) else args.get("exemplos") or [])[:8]:
+                    other, other_err = _resolve_in_scope(str(item), agent_ctx)
+                    if other_err or not Path(other).is_file() or project_library.is_secret(Path(other)):
+                        raise ValueError("Exemplo inválido: %s" % (other_err or item))
+                    if Path(other).resolve() != path.resolve():
+                        others.append(other)
+                result = binary_tools.checksum_solve(path, others, args.get("offset"), args.get("limite"))
             else:
-                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar, desmontar ou notas.")
+                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar, desmontar, verificacao ou notas.")
         except (ValueError, OSError) as exc:
             steps.append({"kind": "write" if name == "binario_alterar" else "read", "title": title, "body": str(exc), "ok": False})
             return "Erro em %s: %s" % (name, exc)

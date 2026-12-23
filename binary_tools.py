@@ -2,7 +2,7 @@
 
 Para reversing no Windows sem depender de xxd/readelf/strings (que a skill «trabalhar-com-binarios» mandava usar e que
 só existem em Linux): cabeçalho e secções (PE e ELF), vista hexadecimal de um intervalo, textos, procura de bytes e
-desmontagem de um intervalo em assembly (Capstone, 0.7.62). Nunca se lê o ficheiro inteiro para a conversa.
+desmontagem de um intervalo em assembly (Capstone, 0.7.62) e descoberta/recálculo do campo de verificação (0.7.64). Nunca se lê o ficheiro inteiro para a conversa.
 A descompilação (pseudo-C) fica com a ferramenta REA (Ghidra).
 """
 from __future__ import annotations
@@ -241,12 +241,14 @@ def disassemble(path, offset=0, length=128, arch="", bits=0, thumb=False, count=
     name = (arch or "").strip().lower()
     if name in ("thumb", "arm-thumb", "armt"):   # firmware Cortex-M é sempre Thumb, e o .bin cru não tem cabeçalho
         name, thumb = "arm", True
+    if name in ("mipsbe", "mipseb", "mipsel", "mips64", "mips64be", "mips64el"):   # routers: firmware MIPS cru, muitas vezes big-endian
+        big, bits, name = name.endswith(("be", "eb")), bits or (64 if "64" in name else 32), "mips"
     if not name:
         name, _ = CS_NAMES.get(meta.get("arquitetura", ""), ("", 0))
         bits = bits or (64 if meta.get("bits") == 64 else 32)
         thumb = thumb or meta.get("arquitetura") == "ARM Thumb-2"
         if not name:
-            raise ValueError("Não reconheci a arquitetura pelo cabeçalho; indica «arch»: x86, x64, arm, thumb, arm64, mips ou riscv.")
+            raise ValueError("Não reconheci a arquitetura pelo cabeçalho; indica «arch»: x86, x64, arm, thumb, arm64, mips, mipsbe ou riscv.")
     else:
         bits = bits or (64 if name in ("x64", "arm64") else 32)
     table = {
@@ -258,7 +260,7 @@ def disassemble(path, offset=0, length=128, arch="", bits=0, thumb=False, count=
         "riscv": (getattr(capstone, "CS_ARCH_RISCV", None), getattr(capstone, "CS_MODE_RISCV64" if bits == 64 else "CS_MODE_RISCV32", 0)),
     }
     if name not in table or table[name][0] is None:
-        raise ValueError("Arquitetura não suportada: %r (usa x86, x64, arm, thumb, arm64, mips, riscv)." % name)
+        raise ValueError("Arquitetura não suportada: %r (usa x86, x64, arm, thumb, arm64, mips, mipsbe, mips64, mips64be, riscv)." % name)
     with open(path, "rb") as handle:
         handle.seek(offset)
         data = handle.read(length)
@@ -273,6 +275,192 @@ def disassemble(path, offset=0, length=128, arch="", bits=0, thumb=False, count=
     return dict(arquitetura=name, bits=bits, offset=hex(offset), total=len(rows), instrucoes=rows,
                 nota="endereço = offset no ficheiro, não o endereço virtual",
                 seguinte=hex(last) if offset < last < size else None)
+
+
+# ---- campo de verificação (0.7.64): em vez de o modelo adivinhar o checksum, experimentam-se aqui todas as fórmulas comuns
+MAX_CHECK = 16 * 1024 * 1024     # ficheiros maiores não se analisam
+SLOW_CHECK = 2 * 1024 * 1024     # acima disto saltam-se os algoritmos feitos em Python puro (CRC-8/16, Fletcher)
+
+
+def _crc_table(width, poly, reflect):
+    top, mask, table = 1 << (width - 1), (1 << width) - 1, []
+    for n in range(256):
+        if reflect:
+            c = n
+            for _ in range(8):
+                c = (c >> 1) ^ poly if c & 1 else c >> 1
+        else:
+            c = n << (width - 8)
+            for _ in range(8):
+                c = ((c << 1) ^ poly) & mask if c & top else (c << 1) & mask
+        table.append(c)
+    return table
+
+
+def _crc(width, poly, init, reflect, xorout=0):
+    """CRC por tabela; `poly` já vem refletido quando `reflect`."""
+    table, mask, shift = _crc_table(width, poly, reflect), (1 << width) - 1, width - 8
+
+    def run(data):
+        c = init
+        if reflect:
+            for b in data:
+                c = (c >> 8) ^ table[(c ^ b) & 0xFF]
+        else:
+            for b in data:
+                c = ((c << 8) & mask) ^ table[((c >> shift) ^ b) & 0xFF]
+        return c ^ xorout
+    return run
+
+
+def _fletcher16(data):
+    a = b = 0
+    for byte in data:
+        a = (a + byte) % 255
+        b = (b + a) % 255
+    return (b << 8) | a
+
+
+def _xor8(data):
+    out = 0
+    for byte in data:
+        out ^= byte
+    return out
+
+
+def _check_algorithms():
+    """nome → (larguras, função(dados, largura) → inteiro ou bytes, descrição com «{r}» = intervalo, lento)."""
+    import zlib
+    algos = {
+        "soma": ((1, 2, 4), lambda d, w: sum(d) % (1 << 8 * w), "soma dos bytes {r}", False),
+        "soma-compl": ((1, 2, 4), lambda d, w: (1 << 8 * w) - 1 - sum(d) % (1 << 8 * w), "{max} − soma dos bytes {r}", False),
+        "soma-neg": ((1, 2, 4), lambda d, w: -sum(d) % (1 << 8 * w), "complemento para dois (0 − soma) dos bytes {r}", False),
+        "xor": ((1,), lambda d, w: _xor8(d), "XOR dos bytes {r}", True),
+        "crc8": ((1,), lambda d, w, f=_crc(8, 0x07, 0, False): f(d), "CRC-8 (poly 0x07) dos bytes {r}", True),
+        "crc16-ccitt-false": ((2,), lambda d, w, f=_crc(16, 0x1021, 0xFFFF, False): f(d), "CRC-16/CCITT-FALSE dos bytes {r}", True),
+        "crc16-xmodem": ((2,), lambda d, w, f=_crc(16, 0x1021, 0, False): f(d), "CRC-16/XMODEM dos bytes {r}", True),
+        "crc16-arc": ((2,), lambda d, w, f=_crc(16, 0xA001, 0, True): f(d), "CRC-16/ARC dos bytes {r}", True),
+        "crc16-modbus": ((2,), lambda d, w, f=_crc(16, 0xA001, 0xFFFF, True): f(d), "CRC-16/MODBUS dos bytes {r}", True),
+        "crc16-kermit": ((2,), lambda d, w, f=_crc(16, 0x8408, 0, True): f(d), "CRC-16/KERMIT dos bytes {r}", True),
+        "crc16-x25": ((2,), lambda d, w, f=_crc(16, 0x8408, 0xFFFF, True, 0xFFFF): f(d), "CRC-16/X-25 dos bytes {r}", True),
+        "fletcher16": ((2,), lambda d, w: _fletcher16(d), "Fletcher-16 dos bytes {r}", True),
+        "crc32": ((4,), lambda d, w: zlib.crc32(d) & 0xFFFFFFFF, "CRC-32 (o do zip/zlib) dos bytes {r}", False),
+        "crc32-mpeg2": ((4,), lambda d, w, f=_crc(32, 0x04C11DB7, 0xFFFFFFFF, False): f(d), "CRC-32/MPEG-2 dos bytes {r}", True),
+        "adler32": ((4,), lambda d, w: zlib.adler32(d) & 0xFFFFFFFF, "Adler-32 dos bytes {r}", False),
+        "md5": ((16,), lambda d, w: hashlib.md5(d).digest(), "MD5 dos bytes {r}", False),
+        "sha1": ((20,), lambda d, w: hashlib.sha1(d).digest(), "SHA-1 dos bytes {r}", False),
+        "sha256": ((32,), lambda d, w: hashlib.sha256(d).digest(), "SHA-256 dos bytes {r}", False),
+    }
+    return algos
+
+
+def _check_region(data, pos, width, area, start):
+    """Bytes cobertos pela verificação: «antes» do campo (a partir de start), «depois» dele, ou o «resto» (tudo menos o campo)."""
+    if area == "antes":
+        return data[start:pos]
+    if area == "depois":
+        return data[pos + width:]
+    return data[start:pos] + data[pos + width:]
+
+
+def _check_value(algos, data, name, width, pos, area, start, order):
+    """Os bytes que a fórmula dá para este ficheiro (pos negativo = a contar do fim)."""
+    at = len(data) + pos if pos < 0 else pos
+    if name not in algos or width not in algos[name][0] or at < 0 or at + width > len(data) or area not in ("antes", "depois", "resto"):
+        raise ValueError("Fórmula de verificação inválida para este ficheiro.")
+    value = algos[name][1](_check_region(data, at, width, area, start), width)
+    return at, value if isinstance(value, bytes) else value.to_bytes(width, order)
+
+
+def _formula(text):
+    parts = str(text or "").strip().split(":")
+    try:
+        name, width, pos, area, start, order = parts[0], int(parts[1]), int(parts[2]), parts[3], int(parts[4]), parts[5]
+    except (IndexError, ValueError):
+        raise ValueError("Fórmula de verificação mal escrita: usa a que o binario_ver acao=verificacao devolveu.") from None
+    if order not in ("little", "big") or start < 0:
+        raise ValueError("Fórmula de verificação mal escrita: usa a que o binario_ver acao=verificacao devolveu.")
+    return name, width, pos, area, start, order
+
+
+def _check_text(algos, name, width, pos, area, start, order):
+    where = "os últimos %d bytes" % width if pos < 0 else "os %d bytes no offset 0x%X" % (width, pos)
+    span = dict(antes="desde 0x%X até ao campo" % start, depois="a seguir ao campo, até ao fim", resto="do ficheiro todo menos o campo")[area]
+    return "%s%s = %s" % (where, " (%s-endian)" % order if 1 < width <= 4 else "", algos[name][2].format(r=span, max="0x" + "FF" * width))
+
+
+def checksum_solve(path, examples=(), offset=None, limit=12) -> dict:
+    """Procura a fórmula do campo de verificação: experimenta os algoritmos comuns, com o campo no fim, no início ou em
+    `offset`, e fica só com as fórmulas que reproduzem os bytes guardados em TODOS os ficheiros (o próprio e os exemplos)."""
+    files = [Path(path)] + [Path(p) for p in examples or ()]
+    blobs = []
+    for item in files:
+        if item.stat().st_size > MAX_CHECK:
+            raise ValueError("%s é grande de mais para esta análise (máx. %d MB)." % (item.name, MAX_CHECK >> 20))
+        blobs.append(item.read_bytes())
+    data, algos = blobs[0], _check_algorithms()
+    size = len(data)
+    if size < 3:
+        raise ValueError("Ficheiro pequeno de mais para ter um campo de verificação.")
+    slow_ok = max(len(b) for b in blobs) <= SLOW_CHECK
+    starts = list(range(0, min(65, size))) if size <= 65536 else [0, 4, 8, 12, 16, 20, 24, 32, 48, 64]
+    explicit = None if offset in (None, "") else number(offset)
+    found = []
+    for name, (widths, fn, _text, slow) in algos.items():
+        if slow and not slow_ok:
+            continue
+        for width in widths:
+            if width >= size:
+                continue
+            spots = [(-width, "antes"), (0, "depois")]
+            if explicit is not None and 0 < explicit < size - width:
+                spots += [(explicit, "antes"), (explicit, "depois"), (explicit, "resto")]
+            for pos, area in spots:
+                at = size + pos if pos < 0 else pos
+                stored = data[at:at + width]
+                for start in (starts if area != "depois" and width <= 4 else [0]):
+                    if area != "depois" and start >= at:
+                        break
+                    region = _check_region(data, at, width, area, start)
+                    if not region:
+                        continue
+                    value = fn(region, width)
+                    for order in (("little",) if isinstance(value, bytes) or width == 1 else ("little", "big")):
+                        if (value if isinstance(value, bytes) else value.to_bytes(width, order)) == stored:
+                            found.append((name, width, pos, area, start, order))
+    kept = []
+    for formula in found:   # só fica a fórmula que bate em todos os exemplos
+        try:
+            if all(blob[at:at + formula[1]] == value for blob in blobs[1:] for at, value in [_check_value(algos, blob, *formula)]):
+                kept.append(formula)
+        except ValueError:
+            continue
+    kept.sort(key=lambda f: (-f[1], f[4], f[0]))
+    weak = len(blobs) == 1
+    rows = [dict(formula=":".join(map(str, f)), descricao=_check_text(algos, *f),
+                 confianca="fraca (1 byte bate por acaso 1 vez em 256)" if weak and f[1] == 1 else "razoável (só um ficheiro)" if weak else "boa (bate em %d ficheiros)" % len(blobs))
+            for f in kept[:max(1, min(40, number(limit, 12)))]]
+    out = dict(ficheiros=[f.name for f in files], formulas=rows, total=len(kept))
+    if rows:
+        out["nota"] = "Depois de alterares bytes, recalcula o campo com binario_alterar e «verificacao» = a fórmula." + (" Com um só ficheiro pode ser coincidência: passa outros em «exemplos»." if weak else "")
+    else:
+        out["nota"] = ("Nenhuma fórmula comum reproduz o campo (no fim ou no início). Se sabes onde ele está, indica «offset»; "
+                       "pode também ser um algoritmo com chave/sal, ou o ficheiro estar cifrado.")
+    return out
+
+
+def checksum_fix(path, formula) -> dict:
+    """Recalcula o campo de verificação com a fórmula achada por checksum_solve e escreve-o (com cópia do original)."""
+    path = Path(path)
+    if path.stat().st_size > MAX_CHECK:
+        raise ValueError("Ficheiro grande de mais (máx. %d MB)." % (MAX_CHECK >> 20))
+    data = path.read_bytes()
+    at, value = _check_value(_check_algorithms(), data, *_formula(formula))
+    done = patch(path, at, value.hex(), data[at:at + len(value)].hex())
+    done["verificacao"] = value.hex(" ").upper()
+    if not done.get("alterado"):
+        done["nota"] = "O campo de verificação já estava certo."
+    return done
 
 
 # ---- caderno de análise (0.7.41): o que se descobriu num binário fica guardado no projecto, de uma conversa para a outra

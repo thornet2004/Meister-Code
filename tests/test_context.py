@@ -324,6 +324,7 @@ class ContextTests(unittest.TestCase):
         system = api._build_model_messages([dict(role='user', text='engenharia inversa')], dict(on=True, scope='computer', base=str(Path.cwd()), profile='build'), [])[0]['content']
         self.assertIn('engenharia inversa', system)
         self.assertIn('no fim do', system)  # procurar o campo de verificação no fim do ficheiro
+        self.assertIn('acao=verificacao', system)  # 0.7.64: a app testa as fórmulas em vez de o modelo adivinhar
         self.assertIn('reproduz TODOS os exemplos', system)  # confirmar a fórmula contra os exemplos dados
 
     def test_personality_changes_only_the_tone_of_the_prompt(self):

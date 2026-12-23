@@ -52,6 +52,16 @@ class DisassembleTests(unittest.TestCase):
         self.assertEqual(out["instrucoes"][0]["instrucao"], "push {r7, lr}")
         self.assertEqual(out["instrucoes"][2]["instrucao"], "movw r0, #0x2a")
 
+    def test_raw_mips_firmware_in_both_byte_orders(self):
+        be = bytes.fromhex("27bdffe0afbf001c03e0000827bd0020")   # addiu sp,-32; sw ra,28(sp); jr ra; addiu sp,32
+        le = b"".join(be[i:i + 4][::-1] for i in range(0, len(be), 4))
+        want = ["addiu $sp, $sp, -0x20", "sw $ra, 0x1c($sp)", "jr $ra", "addiu $sp, $sp, 0x20"]
+        for data, arch in ((be, "mipsbe"), (le, "mips"), (le, "mipsel")):
+            out = binary_tools.disassemble(_write(data), arch=arch)
+            self.assertEqual((out["arquitetura"], out["bits"]), ("mips", 32))
+            self.assertEqual([i["instrucao"] for i in out["instrucoes"]], want, arch)
+        self.assertEqual(binary_tools.disassemble(_write(be), arch="mips64be")["bits"], 64)
+
     def test_unknown_architecture_without_header_asks_for_arch(self):
         with self.assertRaises(ValueError):
             binary_tools.disassemble(_write(CODE_X64))   # sem cabeçalho reconhecível e sem «arch»
