@@ -92,6 +92,9 @@ def main() -> int:
     if "--mcp-demo-server" in sys.argv:
         from mcp_demo import main as demo_main
         return demo_main()
+    if "--reverse-engineered-mcp" in sys.argv:
+        from re_mcp_server import main as re_mcp_main
+        return re_mcp_main()
     if "--oauth-diagnostics" in sys.argv:
         from mcp_oauth import diagnostics
         return diagnostics()
@@ -99,8 +102,9 @@ def main() -> int:
         print(f"ERRO: não encontrei {INDEX}", file=sys.stderr)
         return 1
 
-    from integration_catalog import ensure_fetch
+    from integration_catalog import ensure_fetch, ensure_reverse_engineered
     ensure_fetch()
+    ensure_reverse_engineered()
     from folder_tools import ensure_layout
     ensure_layout()
     api = Api()

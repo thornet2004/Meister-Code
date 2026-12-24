@@ -14,6 +14,7 @@ async function init() {
   bindEvents();
   await refreshState();
   await loadConversation();
+  if (window.CatalogNews) window.CatalogNews.check().catch(() => {});   // aviso de ferramentas/integrações novas
 }
 
 function cacheEls() {

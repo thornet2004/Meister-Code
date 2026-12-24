@@ -482,6 +482,48 @@ class SystemApi:
         except Exception as exc:
             return _err(str(exc))
 
+    def get_catalog_news(self) -> dict:
+        """Ferramentas e integrações MCP novas desde a última vez (para o aviso de arranque).
+
+        Só lê; na PRIMEIRA utilização marca tudo o que já existe como visto e não avisa,
+        para não chatear com o catálogo inteiro depois de uma atualização da app."""
+        try:
+            import catalog_news
+            import tool_installer
+            cfg = config.load_config()
+            installer = self._tool_updates()
+            tool_rows = tool_installer.state(installer.root, installer.manifest)
+            preset_rows = self._preset_status(cfg)
+            result = catalog_news.new_items(cfg, tool_rows, preset_rows)
+            if not result["initialized"]:
+                tool_keys, preset_kinds = catalog_news.all_keys(tool_rows, preset_rows)
+                catalog_news.with_seen(cfg, tool_keys, preset_kinds)
+                config.save_config(cfg)
+                return _ok(tools=[], presets=[], first_run=True)
+            tools = [{"key": r["key"], "name": r["name"], "description": r.get("description", ""), "group": r.get("group", ""),
+                      "version": r.get("version", ""), "download_bytes": r.get("download_bytes", 0), "installed_mb": r.get("installed_mb", 0)}
+                     for r in result["tools"]]
+            presets = [{"kind": r["kind"], "name": r["name"], "description": r.get("description", ""), "mode": r.get("mode", "")}
+                       for r in result["presets"]]
+            return _ok(tools=tools, presets=presets, first_run=False)
+        except Exception as exc:
+            return _err(str(exc))
+
+    def mark_catalog_seen(self, tool_keys=None, preset_kinds=None) -> dict:
+        """Marca ferramentas/integrações como vistas: deixam de surgir no aviso de arranque."""
+        try:
+            import catalog_news
+            tool_keys = tool_keys or []
+            preset_kinds = preset_kinds or []
+            if not isinstance(tool_keys, list) or not isinstance(preset_kinds, list) or len(tool_keys) + len(preset_kinds) > 500:
+                return _err("Lista inválida.")
+            cfg = config.load_config()
+            catalog_news.with_seen(cfg, [k for k in tool_keys if isinstance(k, str)], [k for k in preset_kinds if isinstance(k, str)])
+            config.save_config(cfg)
+            return _ok()
+        except Exception as exc:
+            return _err(str(exc))
+
     def _tool_install_tool(self, args, steps) -> str:
         """Ferramenta do agente ``ferramenta_instalar``: listar, consultar um repositório do GitHub ou instalar (sempre com confirmação)."""
         import tool_installer

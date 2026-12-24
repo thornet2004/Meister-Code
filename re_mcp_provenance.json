@@ -1,0 +1,25 @@
+{
+  "source": "https://github.com/alexgaoth/awesome-reverse-engineered",
+  "subdir": "mcp",
+  "commit": "a602ed3047b347eeb038d09ba0e1abd4bcedf8c2",
+  "license": "MIT",
+  "license_file": "re_mcp_LICENSE.txt",
+  "fetched_at": "2026-12-24",
+  "files": [
+    {
+      "local": "re_mcp_server.py",
+      "upstream": "mcp/reverse_engineered_mcp.py",
+      "upstream_sha256": "ace74e951f5709d15ad989a647d8dc979981eea83be8efeb6b8377bd7654fc50"
+    },
+    {
+      "local": "re_mcp_index.py",
+      "upstream": "mcp/re_index.py",
+      "upstream_sha256": "576d82d147baebfd13c4c4d82b11c8c5687aaf036313c116de4eba9022dd4a32"
+    }
+  ],
+  "modifications": [
+    "re_mcp_server.py: importa o indice como modulo de topo 're_mcp_index' (em vez de mexer no sys.path).",
+    "re_mcp_index.py: github_readme() ja nao recorre a 'gh auth token'; so usa GITHUB_TOKEN se o ambiente o fornecer."
+  ],
+  "note": "Servidor MCP stdio, so biblioteca-padrao. A pesquisa e local; baixa data/entries.json uma vez por 24h e pede READMEs publicos a api.github.com. Nenhum ficheiro ou codigo do utilizador sai."
+}

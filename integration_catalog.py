@@ -153,6 +153,33 @@ def ensure_fetch():
     config.save_config(cfg)
 
 
+def reverse_engineered_command():
+    """Como lançar o servidor MCP do índice de reverse engineering (vendored, só stdlib)."""
+    if getattr(sys, "frozen", False):
+        return sys.executable, ["--reverse-engineered-mcp"]
+    return sys.executable, ["-u", str(Path(__file__).resolve().parent / "re_mcp_server.py")]
+
+
+def ensure_reverse_engineered():
+    """Cria uma única vez, no arranque, o servidor MCP do índice awesome-reverse-engineered.
+
+    Fica ativo com aprovação a cada chamada. Respeita remoções/desativações posteriores
+    (só age enquanto ``reverse_engineered_initialized`` não estiver marcado)."""
+    cfg = config.load_config()
+    if cfg.get("reverse_engineered_initialized"):
+        return
+    existing = next((s for s in cfg.get("mcp_servers", []) if isinstance(s, dict) and s.get("preset") == "reverse_engineered"), None)
+    if not existing:
+        from mcp_bridge import validate_server
+        command, args = reverse_engineered_command()
+        server = validate_server({"id": "studio-reverse-engineered", "name": "Reverse Engineering (índice)",
+                                  "transport": "stdio", "command": command, "args": args,
+                                  "enabled": True, "approval": "each", "preset": "reverse_engineered"})
+        cfg.setdefault("mcp_servers", []).append(server)
+    cfg["reverse_engineered_initialized"] = True
+    config.save_config(cfg)
+
+
 def _node_flags():
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

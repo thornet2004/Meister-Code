@@ -262,6 +262,10 @@
    "task_id"
   ]
  },
+ "get_catalog_news": {
+  "defaults": [],
+  "params": []
+ },
  "get_chat_recovery": {
   "defaults": [
    "''"
@@ -455,6 +459,16 @@
  "launch_app_update": {
   "defaults": [],
   "params": []
+ },
+ "mark_catalog_seen": {
+  "defaults": [
+   "None",
+   "None"
+  ],
+  "params": [
+   "tool_keys",
+   "preset_kinds"
+  ]
  },
  "mcp_component_status": {
   "defaults": [],
