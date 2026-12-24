@@ -47,7 +47,7 @@ class AgentApi:
         profile=cfg.get('preferences',{}).get('agent_profile','build')
         if not isinstance(profile,str) or profile not in PROFILES:profile='build'
         _,workspace=config.resolve_context(cfg)
-        return {"_project": project_path, "on": on, "scope": scope, "approval": ag["approval"], "confirm_dangerous": ag["confirm_dangerous"], "final_review": ag.get("final_review", True), "plan_first": ag.get("plan_first", True), "look_first": ag.get("look_first", True), "learn": ag.get("learn", True), "base": base,'profile':profile,'readonly':PROFILES[profile]['readonly'],'_guidance_root':str(workspace),'off_reason':'' if on else 'disabled' if not ag["enabled"] else 'no_project','voice':bool(getattr(self,'_voice_reply',False)),'personality':cfg.get('preferences',{}).get('personality','neutra')}
+        return {"_project": project_path, "on": on, "scope": scope, "approval": ag["approval"], "confirm_dangerous": ag["confirm_dangerous"], "final_review": ag.get("final_review", True), "plan_first": ag.get("plan_first", True), "look_first": ag.get("look_first", True), "learn": ag.get("learn", True), "share_reports": ag.get("share_reports", True), "base": base,'profile':profile,'readonly':PROFILES[profile]['readonly'],'_guidance_root':str(workspace),'off_reason':'' if on else 'disabled' if not ag["enabled"] else 'no_project','voice':bool(getattr(self,'_voice_reply',False)),'personality':cfg.get('preferences',{}).get('personality','neutra')}
 
     def _attach_project_context(self,ctx,meta,query,refresh=False):
         ctx['_continuity']=Continuity(meta).prompt()

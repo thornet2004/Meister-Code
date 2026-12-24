@@ -402,6 +402,10 @@
   "defaults": [],
   "params": []
  },
+ "get_sent_reports": {
+  "defaults": [],
+  "params": []
+ },
  "get_state": {
   "defaults": [],
   "params": []

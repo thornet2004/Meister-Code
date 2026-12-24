@@ -328,6 +328,11 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         import lessons
         return {"ok": True, "lessons": lessons.all_lessons()[::-1]}
 
+    def get_sent_reports(self) -> dict:
+        """Os relatórios de trabalhos que esta app enviou para a rig (Configurações → Agente)."""
+        import work_reports
+        return {"ok": True, "reports": work_reports.sent()[::-1]}
+
     def forget_lesson(self, lesson_id: str) -> dict:
         import lessons
         lessons.forget(str(lesson_id or ""))
@@ -349,7 +354,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
                 ag["confirm_dangerous"] = bool(data["confirm_dangerous"])
             if "final_review" in data:
                 ag["final_review"] = bool(data["final_review"])
-            for key in ("plan_first", "learn", "look_first"):
+            for key in ("plan_first", "learn", "look_first", "share_reports"):
                 if key in data:
                     ag[key] = bool(data[key])
             prefs["agent"] = ag
@@ -377,6 +382,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             ctx["plan_first"] = ag.get("plan_first", True)
             ctx["look_first"] = ag.get("look_first", True)
             ctx["learn"] = ag.get("learn", True)
+            ctx["share_reports"] = ag.get("share_reports", True)
             if "_project" in ctx:  # pedido da conversa: o âmbito também muda (a pasta-base acompanha-o)
                 ctx["approval"] = ag["approval"]
                 if fresh.get("on") and ctx.get("on"):

@@ -590,7 +590,7 @@ def pick_model(real, provider_hint, model_id):
     raise SystemExit("Não encontrei o modelo %r na configuração da app. Usa --listar para ver os que há." % model_id)
 
 
-def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False):
+def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False, share=False):
     import api
     import config
     home = Path(tempfile.mkdtemp(prefix="avaliar-"))
@@ -608,7 +608,7 @@ def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=Tr
     memory["projects"] = [dict(id="avaliar", name="avaliar", path=str(work), created_at="")]
     memory["active_project_id"] = "avaliar"
     memory["output_dir"] = str(work)
-    memory["preferences"]["agent"].update(enabled=True, scope="project", approval="auto", confirm_dangerous=True, final_review=review, plan_first=plan, learn=learn, look_first=look)
+    memory["preferences"]["agent"].update(enabled=True, scope="project", approval="auto", confirm_dangerous=True, final_review=review, plan_first=plan, learn=learn, look_first=look, share_reports=share)
     memory["preferences"]["execution_limits"] = dict(seconds=int(minutes * 60), tool_calls=80)
     state = {"cfg": memory}
 

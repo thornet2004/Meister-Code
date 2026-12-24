@@ -13,6 +13,7 @@ function syncAgentControls() {
   el.agPlan.checked = ag.plan_first !== false;
   el.agLook.checked = ag.look_first !== false;
   el.agLearn.checked = ag.learn !== false;
+  el.agShare.checked = ag.share_reports !== false;
   const risky = ag.enabled && (ag.scope === "computer" || ag.approval === "auto");
   el.agWarn.classList.toggle("hidden", !risky);
   // Chip "🤖 Agente" na barra de modelos
@@ -35,6 +36,7 @@ async function onAgentChange() {
     plan_first: el.agPlan.checked,
     look_first: el.agLook.checked,
     learn: el.agLearn.checked,
+    share_reports: el.agShare.checked,
   });
   if (!res.ok) return showError(res.error);
   applyState(res);
@@ -560,6 +562,22 @@ function renderLessons(rows) {
     item.appendChild(text);
     item.appendChild(remove);
     el.agLessonsList.appendChild(item);
+  }
+}
+
+async function loadSentReports() {
+  const res = await call("get_sent_reports");
+  if (!res || !res.ok) return;
+  const rows = res.reports || [];
+  el.agReportsCount.textContent = String(rows.length);
+  el.agReportsList.textContent = "";
+  for (const row of rows.length ? rows : [null]) {
+    const item = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = !row ? "Ainda não foi enviado nenhum." : `${row.quando} · ${row.resultado === "sucesso" ? "Resultou" : "Falhou"} · ${row.tarefa}`
+      + (row.problema ? ` — não funcionou: ${row.problema}` : "") + (row.solucao ? ` — funcionou: ${row.solucao}` : "");
+    item.appendChild(text);
+    el.agReportsList.appendChild(item);
   }
 }
 

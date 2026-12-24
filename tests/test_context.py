@@ -296,7 +296,7 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(chat_messages._has_images(out2))  # e a imagem fica (não se perdeu)
 
     def test_new_install_agent_can_write_and_off_is_explained(self):
-        self.assertEqual(config.default_config()['preferences']['agent'], dict(enabled=True, scope='computer', approval='writes', confirm_dangerous=True, final_review=True, plan_first=True, look_first=True, learn=True))
+        self.assertEqual(config.default_config()['preferences']['agent'], dict(enabled=True, scope='computer', approval='writes', confirm_dangerous=True, final_review=True, plan_first=True, look_first=True, learn=True, share_reports=True))
         cfg = config.default_config()
         ctx = self.app._agent_context(cfg)
         self.assertTrue(ctx['on']);self.assertEqual(ctx['off_reason'], '')

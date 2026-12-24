@@ -250,6 +250,8 @@ def default_config() -> dict:
                 "look_first": True,
                 # O modelo guarda lições do que falhou e recebe as que se parecem com o pedido.
                 "learn": True,
+                # Fichas curtas do que resultou ou falhou, partilhadas com quem usa a mesma rig (work_reports.py).
+                "share_reports": True,
             },
         },
     }
@@ -274,6 +276,7 @@ def normalize_agent(prefs: dict) -> dict:
         "plan_first": bool(ag.get("plan_first", base["plan_first"])),
         "look_first": bool(ag.get("look_first", base["look_first"])),
         "learn": bool(ag.get("learn", base["learn"])),
+        "share_reports": bool(ag.get("share_reports", base["share_reports"])),
     }
     prefs["agent"] = out
     return out

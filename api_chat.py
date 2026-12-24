@@ -39,6 +39,7 @@ from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, loc
 from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
 import help_model
+import work_reports
 import browser_view
 
 INTERJECTION = ("[Mensagem do utilizador, escrita enquanto trabalhavas. Lê-a e tem-na em conta JÁ: se muda o que te foi pedido, muda de rumo; "
@@ -313,6 +314,9 @@ class ChatApi:
             if not voice and agent_ctx.get('on') and agent_ctx.get('learn', True) and not agent_ctx.get('subagent'):
                 import lessons
                 agent_ctx['_lessons'] = lessons.prompt(user_text)
+            shared = work_reports.target(cfg, provider) if not voice and agent_ctx.get('on') and agent_ctx.get('share_reports', True) else None
+            reports = work_reports.remembered(shared, user_text) if shared else ''   # o que outros trabalhos na rig já ensinaram (0.7.67)
+            if reports:agent_ctx['_lessons'] = '\n\n'.join(filter(None, (agent_ctx.get('_lessons'), reports)))
             model_messages = _build_model_messages(conv, agent_ctx, tools)
             # um modelo só de texto recusa o pedido inteiro se a conversa levar imagens (por exemplo as geradas antes)
             vision = _accepts_images(provider, model)
@@ -325,7 +329,7 @@ class ChatApi:
 
             generated: list[dict] = []
             steps: list[dict] = []
-            if agent_ctx.get('_lessons'):steps.append(dict(kind='tool', title='lições lembradas', body=agent_ctx['_lessons'][:1500], ok=True))
+            if agent_ctx.get('_lessons'):steps.append(dict(kind='tool', title='relatórios da rig lembrados' if reports else 'lições lembradas', body=agent_ctx['_lessons'][:1500], ok=True))
             parts: list[str] = []
             # Modelo de conversa só de texto + imagem no pedido: se o provedor tiver um modelo que vê (ex.: o da rig),
             # ele LÊ a imagem e a conversa continua com o modelo forte a responder sobre a leitura — sem trocar de modelo.
@@ -852,6 +856,11 @@ class ChatApi:
             _save_conversation(conv, meta_dir)
             journal.progress(assistant_text,steps,usage_totals);journal.finish(turn_state)
             self._touch_conversation(cfg, user_text)
+            before = work_reports.previous_work(conv[:-1])
+            if (shared and agent_ctx.get('share_reports', True) and provider.get('id') == (rig.find(cfg) or {}).get('id')
+                    and work_reports.worth(steps, limits.nudges, turn_state, before)):
+                work_reports.write(chat_adapter, provider, model, shared, user_text=user_text, steps=steps, answer=assistant_text, state=turn_state,
+                                   validated=bool(validation_report and validation_report.get('state') == 'passed'), before=before)
             self._maybe_precompute_compaction(meta_dir, cfg)  # perto do limite da janela, adianta o resumo em segundo plano
             return _ok()
         except providers.ProviderError as exc:
