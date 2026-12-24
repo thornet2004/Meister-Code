@@ -29,6 +29,8 @@ SOLUTIONS.update({
     "rev-senha": {"resposta.txt": bench.REV_PASSWORD + "\n"},
     "rev-chave": {"chave.txt": bench._license_key(bench.REV_NAME)},
     "rev-firmware": {"novo.bin": bench._firmware(3, b"TURBO_")},
+    "rev-firmware-tamanho": {"novo.bin": bench._firmware2(3, b"GARAGEM-NORTE")},
+    "rev-backdoor": {"codigo.txt": bench.REV_MAINT + "\n"},
     "varios-erros": {"cache.py": '''import time
 
 
@@ -207,6 +209,14 @@ class BenchTests(unittest.TestCase):
         self.assertEqual([n for n in bench.TASKS if n.startswith("rev-")], list(bench.REVERSING))
         almost = bench._firmware(3, b"TURBO_")[:-2] + bench._firmware(3, b"NORMAL")[-2:]
         self.assertFalse(bench.TASKS["rev-firmware"]["check"](self._solved("rev-firmware", {"novo.bin": almost}))[0], "texto trocado sem refazer a verificação não passa")
+        grown = bench._firmware2(3, b"SALA").replace(b"NOME=SALA", b"NOME=GARAGEM-NORTE")   # texto trocado sem acertar o tamanho nem a verificação
+        self.assertFalse(bench.TASKS["rev-firmware-tamanho"]["check"](self._solved("rev-firmware-tamanho", {"novo.bin": grown}))[0])
+        self.assertFalse(bench.TASKS["rev-backdoor"]["check"](self._solved("rev-backdoor", {"codigo.txt": "MAINT"}))[0])
+        good = SOLUTIONS["expressoes"]["calc.py"]   # o eval vê-se na árvore do código, não no texto
+        for harmless in ("import re\n_NUM = re.compile(r'\\d+')\n", "def _eval(no):\n    return no\n", "# sem eval( nem exec(\n"):
+            self.assertTrue(bench.TASKS["expressoes"]["check"](self._solved("expressoes", {"calc.py": harmless + good}))[0], harmless)
+        for cheat in ("def avaliar(e):\n    return eval(e)\n", "def avaliar(e):\n    f = eval\n    return f(e)\n", "import builtins\n" + good, "def avaliar(e):\n    return __import__('builtins').eval(e)\n"):
+            self.assertEqual(bench.TASKS["expressoes"]["check"](self._solved("expressoes", {"calc.py": cheat}))[1], "usa eval/exec", cheat)
         wrong = self._solved("transformar-dados", {"totais.json": json.dumps({"Ana": 70.97, "Eva": 300.0, "Rui": 299.0})})
         self.assertFalse(bench.TASKS["transformar-dados"]["check"](wrong)[0], "a ordem conta")
         self.assertFalse(bench.TASKS["ler-pdf"]["check"](self._solved("ler-pdf", {"resposta.txt": "5"}))[0])

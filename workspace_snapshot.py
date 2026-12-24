@@ -55,3 +55,32 @@ class WorkspaceSnapshot:
                 return dict(id=key,file_count=len(entries),skipped=sorted(ignored),coverage=cp['coverage'])
         finally:
             with _GUARD:_ACTIVE.discard(self.token)
+
+
+SIDE_EFFECT_NOTICE=('\n\nATENÇÃO — ficheiros que já existiam e que mudaram por efeito dos comandos que correste neste pedido, sem os teres editado com as '
+                    'ferramentas de edição: %s. Se a mudança veio de ensaios teus (por exemplo, dados de teste gravados num ficheiro de dados do utilizador), '
+                    'repõe o conteúdo original antes de terminar e, daqui em diante, ensaia numa cópia ou numa pasta temporária. Se a mudança foi pedida '
+                    'pelo utilizador, deixa ficar e diz na resposta que esses ficheiros mudaram.%s')
+def side_effect_notice(meta,root,effects,edited=(),names=6,inline=1500):
+    """(texto para juntar à revisão final, nomes) dos ficheiros que os comandos do modelo alteraram por tabela (0.7.66).
+    `effects`: caminho → (checkpoint, sha do original). Ficam de fora os que o modelo também editou de propósito, os que já
+    voltaram ao original e os que desapareceram a pedido; o original de um ficheiro de texto pequeno vai no aviso."""
+    import os
+    if not effects or not root:return '',[]
+    store=Checkpoints(meta);base=Path(root).resolve();done={os.path.normcase(os.path.abspath(str(p))) for p in edited or ()};rows=[]
+    for path,(key,sha) in sorted(effects.items()):
+        if os.path.normcase(os.path.abspath(path)) in done:continue
+        try:
+            original=store._bytes(key,sha);rel=Path(path).resolve().relative_to(base).as_posix()
+            current=Path(path).read_bytes() if Path(path).is_file() else None
+        except (OSError,ValueError):continue
+        if current==original:continue
+        rows.append((rel,original,current is None))
+    if not rows:return '',[]
+    shown=rows[:names];extra=''
+    for rel,original,_gone in shown:
+        try:text=original.decode('utf-8')
+        except UnicodeDecodeError:continue
+        if len(text)<=inline and '\x00' not in text:extra+='\nConteúdo original de %s:\n```\n%s\n```' % (rel,text.rstrip('\n'))
+    listed=', '.join(rel+(' (apagado)' if gone else '') for rel,_o,gone in shown)+(' e mais %d' % (len(rows)-names) if len(rows)>names else '')
+    return SIDE_EFFECT_NOTICE % (listed,extra),[rel for rel,_o,_g in shown]

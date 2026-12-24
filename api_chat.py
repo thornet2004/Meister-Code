@@ -648,7 +648,11 @@ class ChatApi:
                             import lessons
                             learn = (agent_ctx.get('learn', True) and (sum(1 for s in steps if s.get('ok') is False) >= 2 or limits.nudges)
                                      and any(t['function']['name'] == 'licao_guardar' for t in tools or []))
-                            model_messages.append(dict(role='user',content=FINAL_REVIEW + (lessons.HINT if learn else '') + (lessons.LOOP_HINT if learn and limits.nudges else '')))
+                            from workspace_snapshot import side_effect_notice
+                            try:collateral,touched=side_effect_notice(agent_ctx.get('_checkpoint_meta') or meta_dir,agent_ctx.get('_guidance_root'),agent_ctx.get('_side_effects'),agent_ctx.get('_edited_paths'))
+                            except Exception:collateral,touched='',[]
+                            model_messages.append(dict(role='user',content=FINAL_REVIEW + collateral + (lessons.HINT if learn else '') + (lessons.LOOP_HINT if learn and limits.nudges else '')))
+                            if touched:steps.append(dict(kind='tool',title='ficheiros alterados pelos comandos',body='Mudaram durante os comandos do modelo sem ele os ter editado: %s. Foi avisado para repor o que for dado de teste.' % ', '.join(touched),ok=True))
                             steps.append(dict(kind='tool',title='revisão final',body='Antes de dar o trabalho por feito, o modelo foi mandado reler as alterações que fez.',ok=True))
                             continue
                         break
@@ -1081,7 +1085,10 @@ class ChatApi:
     def _finish_tool_snapshot(self,snapshot,key,ctx,journal,meta,steps):
         try:
             report=snapshot.finish(key)
-            if report.get('file_count') and any(project_validation.is_code_change(f['path']) for f in Checkpoints(meta).load(key)['files']):
+            changed=Checkpoints(meta).load(key)['files'] if report.get('file_count') else []
+            for f in changed:   # 0.7.66: ficheiros que já existiam e um comando alterou (o primeiro original é o que conta)
+                if f.get('before'):ctx.setdefault('_side_effects',{}).setdefault(f['path'],(key,f['before']))
+            if any(project_validation.is_code_change(f['path']) for f in changed):
                 ctx['_workspace_changed']=True
                 if journal:journal.code_changed()
             # a lista de ficheiros saltados pode ter milhares de linhas: na conversa fica a contagem e uma amostra

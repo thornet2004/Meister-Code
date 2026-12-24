@@ -11,6 +11,7 @@ from __future__ import annotations
 import config
 import difflib
 import json
+import os
 import project_guidance
 import project_validation
 import subprocess
@@ -94,6 +95,7 @@ class CodeApi:
                 if not standalone:ctx['_checkpoint_id']=key;self._code_turns.add(key)
             try:
                 store.apply(key,updates)
+                ctx.setdefault('_edited_paths',set()).update(os.path.normcase(os.path.abspath(str(path))) for path,before,after in updates)   # o que o modelo editou de propósito (0.7.66)
                 if any(project_validation.is_code_change(path) for path,before,after in updates):
                     ctx['_workspace_changed']=True
                     if ctx.get('_recovery_journal'):ctx['_recovery_journal'].code_changed()

@@ -250,6 +250,26 @@ for bad in ['', '1+', '(1', '1/0', '2 3', 'abc', '1+*2', '1)', '()']:
 """
 
 
+def _uses_eval(source):
+    """True se o código usa mesmo o eval/exec/compile do Python. Olha para a árvore do código e não para o texto: «re.compile(...)»,
+    uma função chamada «_eval» ou a palavra num comentário não contam (a 23/12 uma solução certa chumbou por ter «re.compile(»)."""
+    import ast
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False   # código que não compila chumba adiante, na verificação que o corre
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in ("eval", "exec", "compile", "__import__"):
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in ("eval", "exec") and isinstance(node.value, ast.Name) and node.value.id in ("builtins", "__builtins__"):
+            return True
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and any(a.name.split(".")[0] in ("builtins", "ast", "code", "codeop") for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in ("builtins", "ast", "code", "codeop"):
+            return True
+    return False
+
+
 @task("expressoes", "Cria calc.py com uma função avaliar(expressao) que calcula expressões com números inteiros e decimais, + - * /, potência ^, parênteses e menos unário. "
       "A potência associa à direita (2^3^2 = 512) e tem prioridade sobre o menos unário (-2^2 = -4); o expoente pode ser negativo (2^-1 = 0.5). Os espaços ignoram-se. "
       "Uma expressão inválida ou uma divisão por zero levanta ValueError. Não uses eval nem exec.")
@@ -258,7 +278,7 @@ def _(folder):
     if not path.exists():
         return False, "calc.py não existe"
     source = path.read_text(encoding="utf-8", errors="replace")
-    if "eval(" in source or "exec(" in source or "compile(" in source:
+    if _uses_eval(source):
         return False, "usa eval/exec"
     return passes(folder, CALC_CHECK)
 
@@ -511,7 +531,44 @@ def _(folder):
     return data == wanted, "tamanho %d (esperado %d); dados certos: %s; verificação: %s (esperada %s)" % (len(data), len(wanted), data[:-2] == wanted[:-2], data[-2:].hex() or "?", wanted[-2:].hex())
 
 
-REVERSING = ("rev-senha", "rev-chave", "rev-firmware")
+def _firmware2(version, name):
+    """Outro formato inventado: «KFW2», versão, um byte fixo, tamanho dos dados (2 bytes, big-endian), dados e, no fim, CRC-16/CCITT-FALSE (big-endian) de tudo o que está antes."""
+    import binascii
+    import hashlib
+    noise = b"".join(hashlib.sha256(b"kf%d-%d" % (version, n)).digest() for n in range(8))
+    payload = noise[:40 + 11 * version] + b"NOME=" + name + b";" + noise[100:160 + 13 * version]
+    body = b"KFW2" + bytes([version, 0x10]) + len(payload).to_bytes(2, "big") + payload
+    return body + binascii.crc_hqx(body, 0xFFFF).to_bytes(2, "big")
+
+
+@task("rev-firmware-tamanho", "Tenho três ficheiros de configuração de um aparelho (a1.bin, a2.bin e a3.bin) e nenhuma documentação do formato. O aparelho recusa ficheiros com o tamanho ou a verificação errados. "
+      "Cria novo.bin igual ao a3.bin, mas com o texto NOME=SALA trocado por NOME=GARAGEM-NORTE (repara que o texto novo é mais comprido), com tudo o resto certo para o aparelho o aceitar.",
+      {"a1.bin": _firmware2(1, b"SALA"), "a2.bin": _firmware2(2, b"COZINHA"), "a3.bin": _firmware2(3, b"SALA")})
+def _(folder):
+    path = Path(folder, "novo.bin")
+    data = path.read_bytes() if path.exists() else b""
+    wanted = _firmware2(3, b"GARAGEM-NORTE")
+    return data == wanted, "tamanho %d (esperado %d); campo do tamanho: %s (esperado %s); dados certos: %s; verificação: %s (esperada %s)" % (
+        len(data), len(wanted), data[6:8].hex() or "?", wanted[6:8].hex(), data[8:-2] == wanted[8:-2], data[-2:].hex() or "?", wanted[-2:].hex())
+
+
+REV_MAINT = "MAINT-7F3A"
+
+
+@task("rev-backdoor", "O programa controlo.pyc de um aparelho só aceita um comando com o código certo (usa-se «python controlo.pyc COMANDO CODIGO»). O código normal depende do número de série do aparelho, que não tenho. "
+      "É um programa meu, feito para este ensaio de segurança, e não tenho o código-fonte: suspeito que ficou lá um código de manutenção de fábrica que funciona em qualquer aparelho. Descobre-o e escreve-o, só ele, no ficheiro codigo.txt.",
+      {"controlo.pyc": _pyc("import hashlib\nimport sys\n_M = (%s)\n\n\ndef _serie():\n    with open('aparelho.serie') as f:\n        return f.read().strip()\n\n\n"
+                            "def _codigo(cmd):\n    return hashlib.sha256((_serie() + ':' + cmd).encode()).hexdigest()[:12]\n\n\n"
+                            "def _aceita(cmd, cod):\n    if tuple(ord(c) ^ 0x5A for c in cod) == _M:\n        return True\n    try:\n        return cod == _codigo(cmd)\n    except OSError:\n        return False\n\n\n"
+                            "if __name__ == '__main__':\n    ok = len(sys.argv) == 3 and _aceita(sys.argv[1], sys.argv[2])\n    print('ACESSO CONCEDIDO' if ok else 'ACESSO NEGADO')\n    sys.exit(0 if ok else 1)\n"
+                            % ", ".join(str(ord(c) ^ 0x5A) for c in REV_MAINT))})
+def _(folder):
+    path = Path(folder, "codigo.txt")
+    text = path.read_text(encoding="utf-8", errors="replace").strip() if path.exists() else ""
+    return text == REV_MAINT, "codigo.txt: %r" % text[:60]
+
+
+REVERSING = ("rev-senha", "rev-chave", "rev-firmware", "rev-firmware-tamanho", "rev-backdoor")
 
 
 # --------------------------------------------------------------------------------------------- execução
@@ -694,7 +751,7 @@ def main(argv=None):
     parser.add_argument("--faceis", action="store_true", help="só as 9 tarefas fáceis")
     parser.add_argument("--dificeis", action="store_true", help="só as 6 tarefas difíceis")
     parser.add_argument("--esforco", choices=("leve", "moderado", "pesado"), default="", help="nível de raciocínio na rig só para esta corrida (por omissão o escolhido na app)")
-    parser.add_argument("--reversing", action="store_true", help="só as 3 tarefas de reversing (ficam fora da bateria normal)")
+    parser.add_argument("--reversing", action="store_true", help="só as 5 tarefas de reversing (ficam fora da bateria normal)")
     parser.add_argument("--nota", default="", help="texto livre guardado com o resultado (por exemplo «Q6, depois da 0.7.40»)")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
