@@ -2,7 +2,7 @@
 
 Para reversing no Windows sem depender de xxd/readelf/strings (que a skill «trabalhar-com-binarios» mandava usar e que
 só existem em Linux): cabeçalho e secções (PE e ELF), vista hexadecimal de um intervalo, textos, procura de bytes e
-desmontagem de um intervalo em assembly (Capstone, 0.7.62) e descoberta/recálculo do campo de verificação (0.7.64). Nunca se lê o ficheiro inteiro para a conversa.
+desmontagem de um intervalo em assembly (Capstone, 0.7.62), descoberta/recálculo do campo de verificação (0.7.64) e do campo de tamanho (0.7.69). Nunca se lê o ficheiro inteiro para a conversa.
 A descompilação (pseudo-C) fica com a ferramenta REA (Ghidra).
 """
 from __future__ import annotations
@@ -460,6 +460,110 @@ def checksum_fix(path, formula) -> dict:
     done["verificacao"] = value.hex(" ").upper()
     if not done.get("alterado"):
         done["nota"] = "O campo de verificação já estava certo."
+    return done
+
+
+# ---- campo de tamanho (0.7.69): o campo que guarda o comprimento, para o reajustar depois de uma edição que mude o tamanho.
+# Em vez de o modelo adivinhar onde está e o que conta, inferem-se aqui pela regra «valor = tamanho do ficheiro − um excesso fixo
+# (cabeçalho/fim)»: como o excesso é constante entre versões do mesmo formato, descobre-se com os ficheiros-exemplo e recalcula-se
+# depois de editar. Falha o rev-firmware-tamanho vinha daqui: os modelos reconstroem o payload mas esquecem este campo.
+def _len_text(width, pos, over, order):
+    where = "os últimos %d bytes" % width if pos < 0 else "os %d bytes no offset 0x%X" % (width, pos)
+    endian = " (%s-endian)" % order if width > 1 else ""
+    what = "o tamanho total do ficheiro" if over == 0 else "o tamanho do ficheiro menos %d bytes (cabeçalho/fim fixos)" % over
+    return "%s%s = %s" % (where, endian, what)
+
+
+def length_solve(path, examples=(), offset=None, limit=12) -> dict:
+    """Procura o campo que guarda o tamanho: um campo de 1/2/4 bytes (LE/BE) cujo valor é o comprimento do ficheiro menos um
+    excesso fixo. Fica só com os campos que cumprem a regra em TODOS os ficheiros (o próprio e os de `examples`); com vários
+    exemplos de tamanhos diferentes, o excesso certo fica preso e as coincidências caem."""
+    files = [Path(path)] + [Path(p) for p in examples or ()]
+    blobs = []
+    for item in files:
+        if item.stat().st_size > MAX_CHECK:
+            raise ValueError("%s é grande de mais para esta análise (máx. %d MB)." % (item.name, MAX_CHECK >> 20))
+        blobs.append(item.read_bytes())
+    data = blobs[0]
+    size = len(data)
+    if size < 2:
+        raise ValueError("Ficheiro pequeno de mais para ter um campo de tamanho.")
+    explicit = None if offset in (None, "") else number(offset)
+    found = []
+    for width in (1, 2, 4):
+        if width >= size:
+            continue
+        positions = [explicit] if explicit is not None else list(range(0, min(64, size - width + 1)))
+        for pos in positions:
+            for order in (("little",) if width == 1 else ("little", "big")):
+                overheads, stored_vals, ok = set(), [], True
+                for blob in blobs:
+                    at = len(blob) + pos if pos < 0 else pos
+                    if at < 0 or at + width > len(blob):
+                        ok = False
+                        break
+                    stored = int.from_bytes(blob[at:at + width], order)
+                    over = len(blob) - stored
+                    if over < 0:
+                        ok = False
+                        break
+                    overheads.add(over)
+                    stored_vals.append(stored)
+                if ok and len(overheads) == 1:
+                    found.append((width, pos, overheads.pop(), order, len(set(stored_vals)) > 1))
+    found.sort(key=lambda f: (not f[4], -f[0], f[1]))
+    weak = len(blobs) == 1
+    seen, rows = set(), []
+    for width, pos, over, order, varies in found:
+        key = (width, pos, over, order)
+        if key in seen:
+            continue
+        seen.add(key)
+        confianca = ("fraca (um só byte pode bater por acaso)" if weak and width == 1 else "razoável (só um ficheiro)" if weak
+                     else "boa (bate em %d ficheiros e acompanha o tamanho)" % len(blobs) if varies
+                     else "razoável (bate em %d ficheiros, mas o valor não varia)" % len(blobs))
+        rows.append(dict(formula="%d:%d:%d:%s" % (width, pos, over, order), descricao=_len_text(width, pos, over, order), confianca=confianca))
+        if len(rows) >= max(1, min(40, number(limit, 12))):
+            break
+    out = dict(ficheiros=[f.name for f in files], campos=rows, total=len(seen))
+    if rows:
+        out["nota"] = ("Depois de alterares o tamanho do ficheiro, recalcula este campo com binario_alterar «tamanho» = a fórmula, "
+                       "ANTES do campo de verificação (o CRC costuma cobrir este campo)." + (" Com um só ficheiro pode ser coincidência: passa outros em «exemplos»." if weak else ""))
+    else:
+        out["nota"] = ("Nenhum campo comum guarda o tamanho por esta regra (valor = tamanho − excesso fixo). Se sabes onde está, indica «offset»; "
+                       "o comprimento pode ser contado em palavras/blocos, ou só de uma parte do ficheiro.")
+    return out
+
+
+def _len_formula(text):
+    parts = str(text or "").strip().split(":")
+    try:
+        width, pos, over, order = int(parts[0]), int(parts[1]), int(parts[2]), parts[3]
+    except (IndexError, ValueError):
+        raise ValueError("Fórmula de tamanho mal escrita: usa a que o binario_ver acao=tamanho devolveu.") from None
+    if width not in (1, 2, 4) or order not in ("little", "big") or over < 0:
+        raise ValueError("Fórmula de tamanho mal escrita: usa a que o binario_ver acao=tamanho devolveu.")
+    return width, pos, over, order
+
+
+def length_fix(path, formula) -> dict:
+    """Recalcula o campo de tamanho com a fórmula achada por length_solve e escreve-o (com cópia do original)."""
+    path = Path(path)
+    if path.stat().st_size > MAX_CHECK:
+        raise ValueError("Ficheiro grande de mais (máx. %d MB)." % (MAX_CHECK >> 20))
+    data = path.read_bytes()
+    width, pos, over, order = _len_formula(formula)
+    size = len(data)
+    at = size + pos if pos < 0 else pos
+    if at < 0 or at + width > size:
+        raise ValueError("O campo de tamanho sai do ficheiro (tem %d bytes)." % size)
+    value = size - over
+    if not 0 <= value < (1 << (8 * width)):
+        raise ValueError("O tamanho (%d) não cabe em %d byte(s)." % (value, width))
+    done = patch(path, at, value.to_bytes(width, order).hex(), data[at:at + width].hex())
+    done["tamanho"] = value
+    if not done.get("alterado"):
+        done["nota"] = "O campo de tamanho já estava certo."
     return done
 
 

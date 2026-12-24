@@ -68,3 +68,41 @@ class ChecksumTests(unittest.TestCase):
         self.assertIn("verificacao", tools["binario_ver"]["parameters"]["properties"]["acao"]["enum"])
         self.assertIn("verificacao", tools["binario_alterar"]["parameters"]["properties"])
         self.assertEqual(tools["binario_alterar"]["parameters"]["required"], ["caminho"])
+
+
+class LengthFieldTests(unittest.TestCase):
+    def test_the_bench_size_field_is_found_and_reapplied(self):
+        # o rev-firmware-tamanho: trocar NOME=SALA por um texto mais comprido obriga a reajustar o campo do tamanho e o CRC
+        folder = _files(a1=bench._firmware2(1, b"SALA"), a2=bench._firmware2(2, b"COZINHA"), a3=bench._firmware2(3, b"SALA"))
+        out = binary_tools.length_solve(folder / "a3", [folder / "a1", folder / "a2"])
+        self.assertEqual(out["campos"][0]["formula"], "2:6:10:big")
+        self.assertIn("boa", out["campos"][0]["confianca"])
+        self.assertIn("offset 0x6", out["campos"][0]["descricao"])
+        new = folder / "novo"
+        new.write_bytes((folder / "a3").read_bytes().replace(b"NOME=SALA;", b"NOME=GARAGEM-NORTE;"))
+        done = binary_tools.length_fix(new, out["campos"][0]["formula"])   # primeiro o tamanho…
+        self.assertTrue(done["alterado"])
+        csum = binary_tools.checksum_solve(folder / "a3", [folder / "a1", folder / "a2"])
+        binary_tools.checksum_fix(new, csum["formulas"][0]["formula"])      # …depois o CRC, que cobre o campo do tamanho
+        self.assertEqual(new.read_bytes(), bench._firmware2(3, b"GARAGEM-NORTE"))
+        self.assertFalse(binary_tools.length_fix(new, out["campos"][0]["formula"])["alterado"])   # já está certo
+
+    def test_total_size_little_endian_and_examples_filter_coincidences(self):
+        def blob(payload):   # campo de 2 bytes LE no início = tamanho TOTAL do ficheiro (excesso 0)
+            return (len(payload) + 2).to_bytes(2, "little") + payload
+        folder = _files(a=blob(bytes(range(60))), b=blob(bytes(range(130))), ruido=b"x" * 300)
+        campos = binary_tools.length_solve(folder / "a", [folder / "b"])["campos"]
+        self.assertEqual(campos[0]["formula"], "2:0:0:little")
+        self.assertIn("tamanho total", campos[0]["descricao"])
+        self.assertEqual(binary_tools.length_solve(folder / "a", [folder / "ruido"])["campos"], [])
+
+    def test_bad_formulas_are_refused(self):
+        folder = _files(a=bytes(64))
+        for bad in ("", "2", "9:0:0:little", "2:0:0:meio", "2:0:-1:big"):
+            with self.assertRaises(ValueError):
+                binary_tools.length_fix(folder / "a", bad)
+
+    def test_the_tool_is_declared(self):
+        tools = {name: item["function"] for name, item in tool_catalog.CODING_TOOLS.items()}
+        self.assertIn("tamanho", tools["binario_ver"]["parameters"]["properties"]["acao"]["enum"])
+        self.assertIn("tamanho", tools["binario_alterar"]["parameters"]["properties"])

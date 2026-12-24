@@ -55,6 +55,8 @@ SYSTEM_PROMPT = (
     "sempre que a tua fórmula reproduz TODOS os exemplos dados antes de a aplicares a um ficheiro novo. "
     "Num ficheiro binário, antes de adivinhares, chama binario_ver com acao=verificacao (e os outros ficheiros em "
     "«exemplos»): ela testa as fórmulas comuns por ti; depois de alterares bytes, binario_alterar com «verificacao» recalcula o campo. "
+    "Se a edição mudar o tamanho do ficheiro, descobre o campo do comprimento com binario_ver acao=tamanho e recalcula-o com "
+    "binario_alterar «tamanho» — antes da «verificacao», que costuma cobri-lo. "
     "Não inventes capacidades nem resultados de ferramentas. Guarda na memória "
     "factos duradouros do projeto quando o utilizador pedir para lembrar; consulta "
     "a memória quando precisares de contexto de sessões anteriores."

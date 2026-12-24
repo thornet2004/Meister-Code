@@ -303,6 +303,14 @@ class CodeApi:
                 result = binary_tools.checksum_fix(path, args.get("verificacao"))
                 if meta_dir:
                     binary_tools.log_patch(meta_dir, path, result)
+            elif name == "binario_alterar" and args.get("tamanho"):   # recalcular o campo de tamanho com a fórmula achada
+                binary_tools._len_formula(args.get("tamanho"))
+                if not self._approve("write", "Recalcular o campo de tamanho de um ficheiro", "%s\nfórmula %s" % (_rel(target, agent_ctx), args.get("tamanho")), agent_ctx):
+                    steps.append({"kind": "write", "title": title, "body": "(recusado pelo utilizador)", "ok": False})
+                    return "Ação recusada pelo utilizador: alterar bytes de " + _rel(target, agent_ctx) + "."
+                result = binary_tools.length_fix(path, args.get("tamanho"))
+                if meta_dir:
+                    binary_tools.log_patch(meta_dir, path, result)
             elif name == "binario_alterar":
                 detail ="%s\noffset %s: «%s» → «%s»" % (_rel(target, agent_ctx), args.get("offset"), args.get("esperado"), args.get("hex"))
                 binary_tools.parse_hex(args.get("hex")), binary_tools.parse_hex(args.get("esperado")), binary_tools.number(args.get("offset"))
@@ -331,7 +339,7 @@ class CodeApi:
                 result = binary_tools.find(path, args.get("hex"), args.get("texto"), args.get("offset"), args.get("limite"))
             elif action == "desmontar":
                 result = binary_tools.disassemble(path, args.get("offset"), args.get("tamanho"), args.get("arch"))
-            elif action == "verificacao":
+            elif action in ("verificacao", "tamanho"):
                 others = []
                 for item in ([args.get("exemplos")] if isinstance(args.get("exemplos"), str) else args.get("exemplos") or [])[:8]:
                     other, other_err = _resolve_in_scope(str(item), agent_ctx)
@@ -339,9 +347,12 @@ class CodeApi:
                         raise ValueError("Exemplo inválido: %s" % (other_err or item))
                     if Path(other).resolve() != path.resolve():
                         others.append(other)
-                result = binary_tools.checksum_solve(path, others, args.get("offset"), args.get("limite"))
+                if action == "verificacao":
+                    result = binary_tools.checksum_solve(path, others, args.get("offset"), args.get("limite"))
+                else:
+                    result = binary_tools.length_solve(path, others, args.get("offset"), args.get("limite"))
             else:
-                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar, desmontar, verificacao ou notas.")
+                raise ValueError("Ação desconhecida: usa info, hex, textos, procurar, desmontar, verificacao, tamanho ou notas.")
         except (ValueError, OSError) as exc:
             steps.append({"kind": "write" if name == "binario_alterar" else "read", "title": title, "body": str(exc), "ok": False})
             return "Erro em %s: %s" % (name, exc)
