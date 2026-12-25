@@ -479,7 +479,7 @@ def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools
     if agent_ctx and agent_ctx.get("on"):
         cwd = agent_ctx.get("base") or "(todo o PC)"
         system += _AGENT_SYSTEM.format(cwd=cwd, folders='; '.join('%s = %s' % item for item in _user_folders().items()))
-        system+=('\nPodes delegar a subagentes com agente_delegar: de leitura explore, plan, review e os especialistas seguranca, desempenho e testes; de escrita build (área isolada, exige revisão). Numa tarefa grande, parte-a e delega cada peça ao perfil que a faz melhor (até duas em paralelo), depois junta e reconcilia. Têm custo no modelo atual; consulta agente_resultado antes de usares o que devolvem.')
+        system+=('\nPodes delegar a subagentes com agente_delegar: de leitura explore, plan, review e os especialistas seguranca, desempenho e testes; de escrita build, documentar e testar (área isolada, exigem revisão). Numa tarefa grande, parte-a e delega cada peça ao perfil que a faz melhor (até duas em paralelo), depois junta e reconcilia. Têm custo no modelo atual; consulta agente_resultado antes de usares o que devolvem.')
         if agent_ctx.get('_project') and not agent_ctx.get('readonly'):system += _PROJECT_BRAIN
         guidance=project_guidance.prompt(agent_ctx.get('_guidance_root') or cwd, include_progress=False)
         if guidance:system+='\n\n'+guidance

@@ -23,6 +23,11 @@ TASK_PROFILES['build']=('Implementar e verificar em área isolada','Implementa n
 TASK_PROFILES['seguranca']=('Rever segurança','És um revisor de SEGURANÇA e engenharia inversa. Procura validação de entradas em falta, injeção, desserialização insegura, segredos no código, criptografia fraca, permissões largas e condições de corrida; nos binários usa binario_ver (ver/desmontar) para campos, formatos, offsets e checksums. Não alteres ficheiros nem executes comandos. Dá caminho/linha, o impacto concreto e a correção. Se não houver nada, diz o que verificaste e as limitações.')
 TASK_PROFILES['desempenho']=('Rever desempenho','És um revisor de DESEMPENHO e eficiência. Procura trabalho repetido, laços caros, I/O e consultas a mais, estruturas de dados erradas, alocações e cópias desnecessárias, e chamadas síncronas que podiam ser evitadas. Não alteres ficheiros nem executes comandos. Dá caminho/linha, o custo estimado e uma melhoria concreta e mensurável.')
 TASK_PROFILES['testes']=('Rever testes','És um revisor de TESTES. Analisa a cobertura e a solidez: o que não está testado, casos-limite em falta, testes frágeis ou que não falhariam quando deviam, e asserções fracas. Lê os testes e o código que cobrem. Não alteres ficheiros nem executes comandos. Propõe testes concretos (ficheiro, nome e o que cada um verifica).')
+# Especialistas de ESCRITA (0.7.72): implementam numa worktree/cópia isolada e exigem revisão antes de aplicar, como o build — só muda o foco.
+TASK_PROFILES['documentar']=('Documentar','Documentas o projeto na worktree/cópia indicada: escreves e atualizas README, docstrings e comentários fiéis ao código real — lê antes de escrever, não inventes comportamento. Usa patches; não mexas na lógica nem nos testes a não ser para corrigir exemplos que deixaram de bater certo. Não tens shell genérico nem MCP. A app verifica a proposta antes de concluir e as alterações exigem revisão antes de aplicar ao original.')
+TASK_PROFILES['testar']=('Escrever testes','Escreves e corriges testes na worktree/cópia indicada. Lê o código que vais cobrir e acrescenta casos-limite e asserções que falhem quando o comportamento está errado; usa patches. Consulta projeto_verificacoes e corre projeto_validar: os testes novos têm de passar sem partir os existentes; se faltarem dependências, projeto_preparar instala-as na área de trabalho, sujeito às aprovações. Não alteres o código de produção para fazer um teste passar. Não tens shell genérico nem MCP. A app verifica a proposta antes de concluir e as alterações exigem revisão antes de aplicar ao original.')
+# A família build (escrita isolada com revisão): o build genérico e os especialistas de escrita partilham toda a maquinaria de isolamento/revisão.
+BUILD_PROFILES={'build','documentar','testar'}
 BUILD_CHILD_TOOLS=(CHILD_TOOLS-{'git_consultar','agentes_tarefas','agente_resultado'})|{'escrever_ficheiro','aplicar_patch','projeto_validar','projeto_preparar'}
 
 def now():return datetime.now(timezone.utc).isoformat()
@@ -57,12 +62,12 @@ class AgentTasks:
     def __init__(self,runner):
         self.runner=runner;self.queue=queue.Queue(maxsize=16);self.lock=threading.RLock();self.workers=[];self.jobs={};self.closed=False
     def submit(self,meta,profile,prompt,payload):
-        if profile not in TASK_PROFILES:raise ValueError('Subagente inválido. Escolhe explore, plan, review ou build.')
+        if profile not in TASK_PROFILES:raise ValueError('Subagente inválido. Opções: '+', '.join(TASK_PROFILES)+'.')
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>12000:raise ValueError('A tarefa precisa de texto até 12 000 caracteres.')
         with self.lock:
             if self.closed:raise ValueError('As tarefas estão a encerrar.')
             if sum(not job['event'].is_set() and job['data']['state'] in ('queued','running','cancelling') for job in self.jobs.values())>=8:raise ValueError('Já existem oito tarefas pendentes. Aguarda ou cancela uma tarefa.')
-            key=uuid.uuid4().hex;data=dict(id=key,profile=profile,title=prompt.strip().splitlines()[0][:120],prompt=prompt.strip(),state='queued',created_at=now(),updated_at=now(),owner_pid=os.getpid(),owner_identity=process_identity(),provider_id=payload['provider']['id'],model_id=payload['model']['id'],workspace=str(payload['workspace']),readonly=profile!='build',usage={},attempt=1,origin_action=payload.get('origin_action'))
+            key=uuid.uuid4().hex;data=dict(id=key,profile=profile,title=prompt.strip().splitlines()[0][:120],prompt=prompt.strip(),state='queued',created_at=now(),updated_at=now(),owner_pid=os.getpid(),owner_identity=process_identity(),provider_id=payload['provider']['id'],model_id=payload['model']['id'],workspace=str(payload['workspace']),readonly=profile not in BUILD_PROFILES,usage={},attempt=1,origin_action=payload.get('origin_action'))
             job=dict(meta=str(meta),data=data,payload=payload,event=threading.Event(),done=threading.Event(),persist=True)
             save(meta,data);self.jobs[key]=job
             if not self.workers:

@@ -148,6 +148,33 @@ class ProfileTests(unittest.TestCase):
             result=self.app.start_agent_task('seguranca','Rever segurança de app.py');self.assertTrue(result['ok'],result)
             meta,_=config.resolve_context(config.load_config());done=self.app._tasks.wait(meta,result['task']['id'],10)
         self.assertEqual(done['state'],'completed',done);self.assertEqual(done['profile'],'seguranca');self.assertTrue(done['readonly']);self.assertIn('app.py:1',done['result'])
+    def test_write_specialists_registered_delegable_and_in_build_family(self):
+        from agent_runtime import BUILD_PROFILES,TASK_PROFILES
+        from tool_catalog import AGENT_TOOLS,CODING_TOOLS,LOCAL_TOOLS,_AGENT_TOOLS
+        for p in ('documentar','testar'):
+            self.assertIn(p,TASK_PROFILES);self.assertIn(p,BUILD_PROFILES)
+        self.assertNotIn('seguranca',BUILD_PROFILES);self.assertNotIn('review',BUILD_PROFILES)  # os revisores continuam de leitura
+        catalogs=[_AGENT_TOOLS,LOCAL_TOOLS,CODING_TOOLS,AGENT_TOOLS];delegate=next(t for c in catalogs for t in c.values() if t['function']['name']=='agente_delegar')
+        enum=delegate['function']['parameters']['properties']['perfil']['enum']
+        for p in ('documentar','testar'):self.assertIn(p,enum)
+    def test_write_specialist_documents_in_isolation_and_awaits_review(self):
+        (self.project/'maths.py').write_text('def add(a,b): return a+b\n');calls=[]
+        def model(provider,selected,messages,tools,params):
+            calls.append(messages);names=[t['function']['name'] for t in tools]
+            self.assertIn('escrever_ficheiro',names);self.assertNotIn('agente_delegar',names)
+            if len(calls)==1:
+                args=dict(caminho='LEIAME.md',conteudo='# maths\n\nA função add soma a e b.\n')
+                raw=dict(role='assistant',content=None,tool_calls=[dict(id='1',type='function',function=dict(name='escrever_ficheiro',arguments=json.dumps(args)))])
+                return dict(content='',raw_message=raw,tool_calls=[dict(id='1',name='escrever_ficheiro',arguments=args)])
+            return dict(content='Documentado.',tool_calls=[],usage=dict(total_tokens=9))
+        with patch('providers.get_chat_adapter',return_value=model):
+            start=self.app.start_agent_task('documentar','Documentar maths.py');self.assertTrue(start['ok'],start)
+            meta,_=config.resolve_context(config.load_config());result=self.app._tasks.wait(meta,start['task']['id'],10)
+        self.assertEqual(result['state'],'awaiting_review',result)
+        task=get_task(meta,start['task']['id']);self.assertEqual(task['profile'],'documentar');self.assertFalse(task['readonly'])
+        self.assertFalse((self.project/'LEIAME.md').exists(),'isolado: o original não muda até aplicar')
+        applied=self.app.apply_agent_proposal(start['task']['id']);self.assertTrue(applied['ok'],applied)
+        self.assertIn('soma a e b',(self.project/'LEIAME.md').read_text())
     def test_invalid_profile_rejected_and_agent_disabled_cannot_delegate(self):
         self.assertFalse(self.app.set_preference('agent_profile','bad')['ok'])
         cfg=config.load_config();cfg['preferences']['agent']['enabled']=False;config.save_config(cfg)

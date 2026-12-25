@@ -16,7 +16,7 @@ import project_guidance
 import project_hooks
 import project_validation
 import providers
-from agent_runtime import BUILD_CHILD_TOOLS, CHILD_TOOLS, PROFILES, READ_TOOLS, TASK_PROFILES, get_task, list_tasks
+from agent_runtime import BUILD_CHILD_TOOLS, BUILD_PROFILES, CHILD_TOOLS, PROFILES, READ_TOOLS, TASK_PROFILES, get_task, list_tasks
 from api_helpers import _err, _find_provider, _ok, _resolve_agent_model
 from code_context import CodeIndex, Continuity
 from coding_tools import read_json
@@ -111,11 +111,11 @@ class AgentApi:
         try:
             meta,_=config.resolve_context(config.load_config());task=get_task(meta,task_id);journal=Journal(recovery_location(meta,task_id))
             if not journal.path.exists():return _err('Esta tarefa foi criada sem diário de recuperação. O resultado anterior continua disponível; não será repetida automaticamente.')
-            target=agent_isolation.folder(meta,task_id)/'metadata' if task['profile']=='build' else meta
+            target=agent_isolation.folder(meta,task_id)/'metadata' if task['profile'] in BUILD_PROFILES else meta
             details=journal.reconcile(target) if task['state'] not in ('queued','running','cancelling') else journal.describe()
             if task['state']=='interrupted' and details['state'] not in ('running','interrupted'):
                 data={k:v for k,v in task.items() if k not in ('recovery','progress')};progress=details.get('progress',{});data.update(state=details['state'],result=progress.get('text',''),steps=progress.get('steps',[]),usage=progress.get('usage',{}),hooks_passed=journal.load().get('hooks_passed',True),message='Resultado recuperado do diário sem executar novamente.')
-                if task['profile']=='build':
+                if task['profile'] in BUILD_PROFILES:
                     try:data['proposal']=agent_isolation.review(meta,task_id)
                     except (OSError,ValueError):pass
                 from agent_runtime import save as save_task
@@ -136,12 +136,12 @@ class AgentApi:
             import copy
             cfg=config.load_config();meta,root=config.resolve_context(cfg);self.get_agent_recovery(task_id);task=get_task(meta,task_id);ctx=self._agent_context(cfg);journal=Journal(recovery_location(meta,task_id))
             if not ctx.get('on'):raise ValueError('Ativa o modo agente antes de retomar.')
-            if ctx.get('readonly') and task['profile']=='build':raise ValueError('Seleciona Implementar para retomar uma implementação.')
+            if ctx.get('readonly') and task['profile'] in BUILD_PROFILES:raise ValueError('Seleciona Implementar para retomar uma implementação.')
             if not journal.path.exists():raise ValueError('Esta tarefa não tem diário de recuperação. Cria uma nova tarefa com o resultado guardado.')
             if not isinstance(instruction,str) or len(instruction)>12000:raise ValueError('Instrução de retoma inválida.')
             provider,model=self._recovery_model(cfg,task,use_current_model)
             if not provider or not model:raise ValueError('Seleciona um modelo de chat.')
-            if task['profile']=='build':
+            if task['profile'] in BUILD_PROFILES:
                 manifest=read_json(agent_isolation.folder(meta,task_id)/'proposal.json')
                 if manifest.get('state')=='applied':raise ValueError('A proposta já foi aplicada. Cria uma nova tarefa.')
             data=journal.load()
@@ -158,7 +158,7 @@ class AgentApi:
 
     def _start_agent_task(self,cfg,ctx,meta,profile,prompt):
         if not ctx.get('on'):raise ValueError('Ativa o modo agente e seleciona um projeto antes de iniciar tarefas.')
-        if ctx.get('readonly') and profile=='build':raise ValueError('Este perfil só pode delegar tarefas de leitura.')
+        if ctx.get('readonly') and profile in BUILD_PROFILES:raise ValueError('Este perfil só pode delegar tarefas de leitura.')
         provider,model=_resolve_agent_model(cfg,profile)
         if provider is None or model is None:raise ValueError('Seleciona um provedor e modelo de chat.')
         import copy
@@ -192,7 +192,7 @@ class AgentApi:
         if 'profile' not in journal_data:journal_data['profile']=task['profile'];journal.save(journal_data)
         child=copy.deepcopy(payload)
         try:
-            if task['profile']=='build':
+            if task['profile'] in BUILD_PROFILES:
                 if payload.get('resume'):
                     work=agent_isolation.workspace(meta,task['id'])
                     if not work.is_dir():raise ValueError('A área isolada já não existe. Não foi criada outra nem repetida a tarefa.')
@@ -210,7 +210,7 @@ class AgentApi:
             child['_journal']=journal
             result=self._run_subagent_core(child,task,cancel)
             if journal.unknown():result['state']='needs_resolution'
-            if task['profile']=='build':
+            if task['profile'] in BUILD_PROFILES:
                 proposal=agent_isolation.review(meta,task['id']);result['proposal']={k:proposal[k] for k in ('id','state','coverage','workspace','isolation','can_apply')};result['validation']=proposal['validation']
                 if result['state']=='completed':result['state']='awaiting_review'
             journal.progress(result.get('result',''),result.get('steps',[]),result.get('usage',{}));data=journal.load();data['hooks_passed']=result.get('hooks_passed',True);journal.save(data);journal.finish('cancelled' if cancel.is_set() else result['state']);return result
@@ -236,7 +236,7 @@ class AgentApi:
 
     def _run_subagent_core(self,payload,task,cancel):
         provider=payload['provider'];model=payload['model'];cfg=payload['cfg'];workspace=payload['workspace'];meta=Path(payload['meta'])
-        build=task['profile']=='build'
+        build=task['profile'] in BUILD_PROFILES
         journal=payload.get('_journal')
         ctx=dict(on=True,scope='project',base=workspace,approval=config.normalize_agent(cfg.setdefault('preferences',{}))['approval'] if build else 'auto',profile='build' if build else 'review' if task['profile']=='review' else 'plan',readonly=not build,subagent=True,isolated_build=build,_guidance_root=workspace,_standalone_checkpoint_meta=str(meta),_cancel_event=cancel,_recovery_journal=journal)
         ctx['_hook_plan']=payload.get('_hook_plan',{})

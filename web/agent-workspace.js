@@ -3,7 +3,7 @@
  const modal=document.querySelector('#agent-workspace-modal');let selected='',timer=null,busy=false,pending=false;
  const text=(tag,value,cls='')=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
  const labels={queued:'Na fila',running:'Em execução',cancelling:'A cancelar',cancelled:'Cancelada',completed:'Concluída',awaiting_review:'Proposta pronta para revisão',validation_failed:'Verificações por resolver',needs_resolution:'Resultado de operações por confirmar',limited:'Limite atingido',interrupted:'Interrompida',error:'Erro'};
- const profileLabels={explore:'Explorar',plan:'Planear',review:'Rever',seguranca:'Rever segurança',desempenho:'Rever desempenho',testes:'Rever testes',build:'Implementar'};
+ const profileLabels={explore:'Explorar',plan:'Planear',review:'Rever',seguranca:'Rever segurança',desempenho:'Rever desempenho',testes:'Rever testes',build:'Implementar',documentar:'Documentar',testar:'Escrever testes'};
  const active=s=>['queued','running','cancelling'].includes(s);
  const status=value=>document.querySelector('#agent-workspace-status').textContent=value;
  async function checked(method,...args){const r=await call(method,...args);if(!r.ok)throw new Error(r.error);return r;}
@@ -15,7 +15,7 @@
   try{
    const result=await checked('get_agent_workspace',selected);document.querySelector('#agent-workspace-path').textContent=result.workspace;
    const models=document.querySelector('#agent-model-settings');models.replaceChildren();
-   for(const [id,label] of [['build','Implementar'],['plan','Planear'],['review','Rever'],['explore','Explorar'],['seguranca','Rever segurança'],['desempenho','Rever desempenho'],['testes','Rever testes']]){
+   for(const [id,label] of [['build','Implementar'],['plan','Planear'],['review','Rever'],['explore','Explorar'],['seguranca','Rever segurança'],['desempenho','Rever desempenho'],['testes','Rever testes'],['documentar','Documentar'],['testar','Escrever testes']]){
     const field=text('label','','field');field.append(text('span',label));const select=document.createElement('select');select.setAttribute('aria-label','Modelo para '+label);select.add(new Option('Herdar da conversa',''));
     for(const provider of state.providers)for(const model of provider.models||[])if(model.type==='chat')select.add(new Option(provider.name+' · '+(model.name||model.id),JSON.stringify([provider.id,model.id])));
     const selectedModel=state.preferences.agent_models?.[id];select.value=selectedModel?.model_id?JSON.stringify([selectedModel.provider_id,selectedModel.model_id]):'';
