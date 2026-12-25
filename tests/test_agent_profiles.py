@@ -127,6 +127,27 @@ class ProfileTests(unittest.TestCase):
             for j in list(manager.jobs.values()):j['done'].wait(3)
             self.assertEqual(list(meta.rglob('*.json')),[])
         finally:release.set();manager.close()
+    def test_specialist_profiles_registered_and_delegable(self):
+        from agent_runtime import TASK_PROFILES
+        from tool_catalog import AGENT_TOOLS,CODING_TOOLS,LOCAL_TOOLS,_AGENT_TOOLS
+        for p in ('seguranca','desempenho','testes'):self.assertIn(p,TASK_PROFILES)
+        catalogs=[_AGENT_TOOLS,LOCAL_TOOLS,CODING_TOOLS,AGENT_TOOLS];delegate=next(t for c in catalogs for t in c.values() if t['function']['name']=='agente_delegar')
+        enum=delegate['function']['parameters']['properties']['perfil']['enum']
+        for p in ('explore','plan','review','seguranca','desempenho','testes','build'):self.assertIn(p,enum)
+    def test_specialist_security_profile_runs_readonly_with_focused_prompt(self):
+        (self.project/'app.py').write_text('senha="1234"\n');calls=[]
+        def model(provider,selected,messages,tools,params):
+            calls.append(messages);names=[t['function']['name'] for t in tools]
+            self.assertNotIn('agente_delegar',names);self.assertNotIn('escrever_ficheiro',names);self.assertIn('SEGURANÇA',messages[0]['content'])
+            if len(calls)==1:
+                raw=dict(role='assistant',content=None,tool_calls=[dict(id='1',type='function',function=dict(name='executar_comando',arguments=json.dumps(dict(comando='rm -rf'))))])
+                return dict(content='',raw_message=raw,tool_calls=[dict(id='1',name='executar_comando',arguments=dict(comando='rm -rf'))])
+            self.assertTrue(any('bloqueada' in m.get('content','') for m in messages if m['role']=='tool'))
+            return dict(content='app.py:1 tem uma senha no código.',tool_calls=[],usage=dict(total_tokens=7))
+        with patch('providers.get_chat_adapter',return_value=model):
+            result=self.app.start_agent_task('seguranca','Rever segurança de app.py');self.assertTrue(result['ok'],result)
+            meta,_=config.resolve_context(config.load_config());done=self.app._tasks.wait(meta,result['task']['id'],10)
+        self.assertEqual(done['state'],'completed',done);self.assertEqual(done['profile'],'seguranca');self.assertTrue(done['readonly']);self.assertIn('app.py:1',done['result'])
     def test_invalid_profile_rejected_and_agent_disabled_cannot_delegate(self):
         self.assertFalse(self.app.set_preference('agent_profile','bad')['ok'])
         cfg=config.load_config();cfg['preferences']['agent']['enabled']=False;config.save_config(cfg)

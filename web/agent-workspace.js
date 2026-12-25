@@ -3,6 +3,7 @@
  const modal=document.querySelector('#agent-workspace-modal');let selected='',timer=null,busy=false,pending=false;
  const text=(tag,value,cls='')=>{const n=document.createElement(tag);n.textContent=value;n.className=cls;return n;};
  const labels={queued:'Na fila',running:'Em execução',cancelling:'A cancelar',cancelled:'Cancelada',completed:'Concluída',awaiting_review:'Proposta pronta para revisão',validation_failed:'Verificações por resolver',needs_resolution:'Resultado de operações por confirmar',limited:'Limite atingido',interrupted:'Interrompida',error:'Erro'};
+ const profileLabels={explore:'Explorar',plan:'Planear',review:'Rever',seguranca:'Rever segurança',desempenho:'Rever desempenho',testes:'Rever testes',build:'Implementar'};
  const active=s=>['queued','running','cancelling'].includes(s);
  const status=value=>document.querySelector('#agent-workspace-status').textContent=value;
  async function checked(method,...args){const r=await call(method,...args);if(!r.ok)throw new Error(r.error);return r;}
@@ -14,7 +15,7 @@
   try{
    const result=await checked('get_agent_workspace',selected);document.querySelector('#agent-workspace-path').textContent=result.workspace;
    const models=document.querySelector('#agent-model-settings');models.replaceChildren();
-   for(const [id,label] of [['build','Implementar'],['plan','Planear'],['review','Rever'],['explore','Explorar']]){
+   for(const [id,label] of [['build','Implementar'],['plan','Planear'],['review','Rever'],['explore','Explorar'],['seguranca','Rever segurança'],['desempenho','Rever desempenho'],['testes','Rever testes']]){
     const field=text('label','','field');field.append(text('span',label));const select=document.createElement('select');select.setAttribute('aria-label','Modelo para '+label);select.add(new Option('Herdar da conversa',''));
     for(const provider of state.providers)for(const model of provider.models||[])if(model.type==='chat')select.add(new Option(provider.name+' · '+(model.name||model.id),JSON.stringify([provider.id,model.id])));
     const selectedModel=state.preferences.agent_models?.[id];select.value=selectedModel?.model_id?JSON.stringify([selectedModel.provider_id,selectedModel.model_id]):'';
@@ -24,7 +25,7 @@
    document.querySelector('#agent-task-submit').disabled=!result.agent_enabled;
    const list=document.querySelector('#agent-tasks-list');list.replaceChildren();
    for(const task of result.tasks||[]){
-    const card=text('article','','mcp-card');card.dataset.taskId=task.id;card.append(text('strong',task.title),text('p',(labels[task.state]||task.state)+' · '+task.profile+' · '+task.model_id+' · '+(task.usage?.total_tokens||0)+' tokens','hint'));
+    const card=text('article','','mcp-card');card.dataset.taskId=task.id;card.append(text('strong',task.title),text('p',(labels[task.state]||task.state)+' · '+(profileLabels[task.profile]||task.profile)+' · '+task.model_id+' · '+(task.usage?.total_tokens||0)+' tokens','hint'));
     const actions=text('div','','top-actions');button(actions,'Ver resultado',async()=>{selected=task.id;await refresh();});
     if(task.recovery&&!active(task.state))button(actions,'Recuperação / Retomar',async()=>{await window.openTaskRecovery(task.id);});
     if(active(task.state))button(actions,'Cancelar tarefa',async()=>{await checked('cancel_agent_task',task.id);await refresh();},task.state==='cancelling');card.append(actions);list.append(card);

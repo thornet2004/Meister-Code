@@ -155,7 +155,7 @@ CODING_TOOLS = {
 AGENT_TOOLS = {item['function']['name']:item for item in [
     tool('skills_listar','Lista skills locais disponíveis para este projeto, sem executar scripts.'),
     tool('skill_carregar','Carrega instruções de uma skill descoberta. Não instala dependências nem concede permissões.',{'id':{'type':'string'}},['id']),
-    tool('agente_delegar','Delega explore, plan ou review para leitura, ou build para implementar e verificar numa worktree/cópia. Build pode executar apenas preparação/verificações descobertas, com aprovações configuradas, sem shell genérico ou MCP. Exige revisão antes de aplicar ao original. Até dois em paralelo, modelo por perfil. Consulta agente_resultado.',{'perfil':{'type':'string','enum':['explore','plan','review','build']},'tarefa':{'type':'string'}},['perfil','tarefa']),
+    tool('agente_delegar','Delega a peça certa ao perfil que a faz melhor. Leitura: explore (localizar), plan, review, e os especialistas seguranca, desempenho e testes (revisão focada). Escrita: build implementa e verifica numa worktree/cópia (só preparação/verificações descobertas, com aprovações, sem shell genérico ou MCP; exige revisão antes de aplicar). Numa tarefa grande, parte-a e delega cada peça, depois junta. Até dois em paralelo, modelo por perfil. Consulta agente_resultado.',{'perfil':{'type':'string','enum':['explore','plan','review','seguranca','desempenho','testes','build']},'tarefa':{'type':'string'}},['perfil','tarefa']),
     tool('agentes_tarefas','Lista tarefas de subagentes do projeto/conversa e os seus estados.'),
     tool('agente_resultado','Consulta o resultado e a evidência de uma tarefa. Pode aguardar até 10 segundos para evitar consultas repetidas.',{'id':{'type':'string'},'esperar_segundos':{'type':'integer','minimum':0,'maximum':10}},['id']),
 ]}
@@ -179,7 +179,7 @@ _SLIM_GROUPS = [
      {'memoria_guardar', 'memoria_relacionar', 'memoria_consultar', 'memoria_esquecer', 'conhecimento_guardar', 'conhecimento_procurar', 'conhecimento_ler', 'conhecimento_apagar'}),
     ('biblioteca de projectos', r'biblioteca|refer[eê]ncia|exemplo|estilo|como fiz|j[aá] fiz|outros? projec?tos?|meus projec?tos|parecido|semelhante|igual ao|conversas? (antiga|anterior|passada)|codex|claude|como resolv',
      {'biblioteca_procurar', 'biblioteca_ler'}),
-    ('subagentes e skills', r'subagente|delega|\bskills?\b|agentes', {'skills_listar', 'skill_carregar', 'agente_delegar', 'agentes_tarefas', 'agente_resultado'}),
+    ('subagentes e skills', r'subagente|delega|orquestr|subtarefa|\bskills?\b|agentes', {'skills_listar', 'skill_carregar', 'agente_delegar', 'agentes_tarefas', 'agente_resultado'}),
     ('assets de jogos e páginas', r'\bassets?\b|sprite|\bjogo|\bgame|tile|textura|cen[aá]rio|personagem|anima[cç]|\bsons?\b|m[uú]sica|\bpygame|godot|phaser|l[oö]ve|\.png\b|\.wav\b|\.ogg\b', {'assets_catalogar', 'assets_procurar', 'sprites_cortar', 'sprites_juntar'}),
     ('binários', r'bin[aá]ri|\.exe\b|\.dll\b|\.so\b|\.bin\b|\.apk\b|firmware|execut[aá]vel|hexadecimal|\bhex\b|\bbytes?\b|revers|descompil|decompil|desmont|disassembl|assembly|\bopcodes?\b|checksum|\bcrc\b|verifica[cç][aã]o|\bpatch', {'binario_ver', 'binario_alterar', 'binario_anotar'}),
     ('instalar ferramentas', r'instal|ferramenta|github', {'ferramenta_instalar'}),
