@@ -13,6 +13,7 @@ import threading
 import time
 from pathlib import Path
 
+import failure_log
 import rig
 
 FIELDS = dict(tarefa=200, problema=500, solucao=700)
@@ -62,14 +63,23 @@ def target(cfg, provider=None):
 
 
 def _post(where, path, payload):
+    return _ask(where, "POST", path, payload, where[0])
+
+
+def ask(where, method, path, payload=None):
+    """Um pedido ao registo de falhas da rig. Tem a sua própria pausa: um porteiro que não o conheça não cala os relatórios."""
+    return _ask(where, method, path, payload, where[0] + path)
+
+
+def _ask(where, method, path, payload, pause):
     import requests
     address, key = where
-    if _down.get(address, 0) > time.time():
+    if max(_down.get(address, 0), _down.get(pause, 0)) > time.time():
         return None
     try:
-        answer = requests.post(address + path, headers={"Authorization": "Bearer " + key}, json=payload, timeout=TIMEOUT, allow_redirects=False)
-        if answer.status_code in (404, 503):   # porteiro antigo, ou base desligada
-            _down[address] = time.time() + RETRY
+        answer = requests.request(method, address + path, headers={"Authorization": "Bearer " + key}, json=payload, timeout=TIMEOUT, allow_redirects=False)
+        if answer.status_code in (404, 503) or (answer.status_code == 403 and pause != address):   # porteiro antigo, base desligada, ou chave sem acesso
+            _down[pause] = time.time() + RETRY
         data = answer.json() if answer.status_code == 200 else None
         return data if isinstance(data, dict) else None
     except (requests.RequestException, ValueError):
@@ -166,20 +176,34 @@ def _note(path, report):
         temporary.replace(path)
 
 
-def write(adapter, provider, model, where, *, user_text, steps, answer, state, validated=False, before=None):
-    """Em segundo plano, depois da resposta: pede a ficha ao modelo e envia-a. Devolve o fio."""
-    text, path, steps = digest(user_text, steps, answer, state, before), _sent_path(), None
+def write(adapter, provider, model, where, *, user_text, steps, answer, state, validated=False, before=None, failure=0):
+    """Em segundo plano, depois da resposta: pede a ficha ao modelo e envia-a. Devolve o fio. `failure`: número da falha no failure_log."""
+    return _send(adapter, provider, model, where, digest(user_text, steps, answer, state, before), state, validated, bool(before), failure)
+
+
+def retry(adapter, provider, model, where):
+    """Volta a tentar a ficha de uma falha antiga que não chegou à rig. Uma por pedido, para não ocupar o modelo."""
+    row = None if _down.get(where[0], 0) > time.time() else failure_log.pending(failure_log.path(), model.get("id"))
+    return _send(adapter, provider, model, where, row["resumo"], row["estado"], False, False, row["id"]) if row else None
+
+
+def _send(adapter, provider, model, where, text, state, validated, follows, failure):
+    path, base = _sent_path(), failure_log.path()
 
     def work():
+        done = False
+        if _down.get(where[0], 0) > time.time():   # sem rig não se gasta uma tentativa
+            return
         try:
-            if _down.get(where[0], 0) > time.time():
-                return
             reply = adapter(rig.routed(provider, model), model, [dict(role="system", content=WRITER), dict(role="user", content=text)], [], {"reasoning_effort": "none"})
-            report = compose((reply or {}).get("content"), state, validated, bool(before), model.get("id"))
+            report = compose((reply or {}).get("content"), state, validated, follows, model.get("id"))
             if report and (_post(where, "/v1/relatorios", report) or {}).get("ok"):
+                done = True
                 _note(path, report)
         except Exception:  # noqa: BLE001 — é um extra; nunca incomoda quem está a trabalhar
             pass
+        if failure:
+            failure_log.settle(base, failure, done)
     thread = threading.Thread(target=work, name="relatorio-da-rig", daemon=True)
     thread.start()
     return thread

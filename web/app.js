@@ -124,6 +124,8 @@ function bindEvents() {
   el.agLearn.addEventListener("change", onAgentChange);
   el.agShare.addEventListener("change", onAgentChange);
   el.agReports.addEventListener("toggle", () => { if (el.agReports.open) loadSentReports(); });
+  $("#ag-failures").addEventListener("toggle", () => { if ($("#ag-failures").open) loadFailures(); });
+  $("#ag-failures-clear").addEventListener("click", clearFailures);
   el.agLessons.addEventListener("toggle", () => { if (el.agLessons.open) loadLessons(); });
 
   $("#approval-allow").addEventListener("click", () => respondApproval("allow"));

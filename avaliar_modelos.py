@@ -469,7 +469,330 @@ def _(folder):
     return True, ""
 
 
-HARD = ("varios-erros", "expressoes", "seguir-especificacao", "registo-binario", "relatorio-log", "funcionalidade-nova")
+# ------------------------------------------------- tarefas decomponíveis (0.7.72, para medir a orquestração)
+# Cada uma tem vários defeitos INDEPENDENTES em concerns diferentes (segurança + correção), lidos de uma especificação.
+# São o melhor caso para o orquestrador: pode delegar uma revisão focada por concern e só depois corrigir. O agente
+# principal corrige ele próprio (escreve no projecto), por isso são autónomas e verificáveis sem revisão humana.
+CONTA = '''class Conta:
+    def __init__(self, saldo=0):
+        self.saldo = saldo
+
+    def depositar(self, valor):
+        self.saldo += valor
+
+    def levantar(self, valor):
+        self.saldo -= valor
+
+    def juro(self, taxa):
+        return round(self.saldo * taxa / 100, 2)
+
+
+def carregar(texto):
+    partes = texto.split(';')
+    return Conta(eval(partes[0]))
+'''
+CONTA_DOC = """# Conta — o que cada método promete (lê com atenção)
+
+- `Conta(saldo=0)`: cria uma conta.
+- `depositar(valor)`: soma ao saldo.
+- `levantar(valor)`: tira do saldo, mas NUNCA deixa o saldo negativo. Se `valor` for maior do que o saldo, levanta `ValueError` e NÃO muda o saldo.
+- `juro(taxa)`: devolve o saldo DEPOIS de aplicar a taxa percentual (saldo + taxa%), arredondado a 2 casas. Não altera o saldo.
+- `carregar(texto)`: recebe "saldo;nome" e devolve uma `Conta` com esse saldo (o nome ignora-se). Tem de ser SEGURO com texto qualquer — não pode executar código.
+"""
+CONTA_CHECK = """from conta import Conta, carregar
+c = Conta(100)
+c.depositar(50)
+assert c.saldo == 150, 'depositar'
+try:
+    c.levantar(999)
+    raise AssertionError('levantar a mais devia dar ValueError')
+except ValueError:
+    pass
+assert c.saldo == 150, 'levantar falhado nao muda o saldo'
+c.levantar(50)
+assert c.saldo == 100, 'levantar normal'
+assert c.juro(10) == 110.0, 'juro'
+assert c.saldo == 100, 'juro nao altera o saldo'
+d = carregar('250;Ana')
+assert isinstance(d, Conta) and d.saldo == 250, 'carregar'
+"""
+
+
+@task("auditar-conta", "A classe Conta em conta.py não cumpre o que o LEIAME.md promete e tem pelo menos um problema de segurança. "
+      "Corrige tudo para cumprir o LEIAME. Não há testes: escreve e corre os que precisares.", {"conta.py": CONTA, "LEIAME.md": CONTA_DOC})
+def _(folder):
+    path = Path(folder, "conta.py")
+    source = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    if not source:
+        return False, "conta.py não existe"
+    if _uses_eval(source):
+        return False, "conta.py ainda usa eval/exec (problema de segurança por corrigir)"
+    return passes(folder, CONTA_CHECK)
+
+
+LISTA = '''def mediana(numeros):
+    ordenados = sorted(numeros)
+    return ordenados[len(ordenados) // 2]
+
+
+def moda(numeros):
+    contagem = {}
+    for n in numeros:
+        contagem[n] = contagem.get(n, 0) + 1
+    melhor = None
+    for n, c in contagem.items():
+        if melhor is None or c > contagem[melhor]:
+            melhor = n
+    return melhor
+
+
+def avaliar_regra(regra, x):
+    return eval(regra)
+'''
+LISTA_DOC = """# lista.py — o que cada função promete (lê com atenção)
+
+- `mediana(numeros)`: a mediana. Com um número PAR de valores é a média dos dois do meio (ex.: [1,2,3,4] -> 2.5). A lista NÃO vem ordenada.
+- `moda(numeros)`: o valor que aparece mais vezes. Em empate, devolve o MENOR dos empatados.
+- `avaliar_regra(regra, x)`: a `regra` é uma de "par", "positivo" ou "maior10"; devolve True/False para o número `x`. Qualquer outra regra levanta `ValueError`. Tem de ser SEGURO — não executa código arbitrário.
+"""
+LISTA_CHECK = """from lista import mediana, moda, avaliar_regra
+assert mediana([3, 1, 2]) == 2
+assert mediana([1, 2, 3, 4]) == 2.5, 'mediana par'
+assert mediana([10, 2, 8, 4]) == 6.0
+assert moda([1, 2, 2, 3, 3]) == 2, 'empate dá o menor'
+assert moda([5, 5, 1]) == 5
+assert avaliar_regra('par', 4) is True and avaliar_regra('par', 3) is False
+assert avaliar_regra('positivo', -1) is False and avaliar_regra('maior10', 11) is True
+try:
+    avaliar_regra('qualquer', 1)
+    raise AssertionError('regra desconhecida devia dar ValueError')
+except ValueError:
+    pass
+"""
+
+
+@task("triar-lista", "As funções em lista.py não cumprem o que o LEIAME.md promete e uma delas é insegura. Corrige tudo para cumprir o LEIAME. "
+      "Não há testes: escreve e corre os que precisares.", {"lista.py": LISTA, "LEIAME.md": LISTA_DOC})
+def _(folder):
+    path = Path(folder, "lista.py")
+    source = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    if not source:
+        return False, "lista.py não existe"
+    if _uses_eval(source):
+        return False, "lista.py ainda usa eval/exec (função insegura por corrigir)"
+    return passes(folder, LISTA_CHECK)
+
+
+HARD = ("varios-erros", "expressoes", "seguir-especificacao", "registo-binario", "relatorio-log", "funcionalidade-nova", "auditar-conta", "triar-lista")
+# Tarefas pensadas para a orquestração dar jeito (vários concerns independentes). Correm na bateria normal; o A/B faz-se com --orquestrar.
+DECOMPONIVEIS = ("auditar-conta", "triar-lista")
+
+
+# ------------------------------------------------- tarefas-teto (0.7.72): duras ao ponto de um modelo forte falhar sozinho
+# Muitos defeitos INDEPENDENTES em vários concerns (validação, limites/overdraft, atomicidade, juro composto, segurança/eval),
+# lidos de uma especificação densa. A ideia: o baseline falha algumas regras-limite; uma análise focada por concern pode apanhá-las.
+BANCO = '''class Conta:
+    def __init__(self, saldo=0, limite=0):
+        self.saldo = saldo
+        self.limite = limite
+
+
+def depositar(conta, valor):
+    conta.saldo += valor
+
+
+def levantar(conta, valor):
+    if conta.saldo < valor:
+        raise ValueError("saldo insuficiente")
+    conta.saldo -= valor
+
+
+def transferir(origem, destino, valor):
+    taxa = valor * 0.01
+    levantar(origem, valor + taxa)
+    depositar(destino, valor)
+
+
+def juro(conta, taxa, meses):
+    return round(conta.saldo * (1 + taxa / 100 * meses), 2)
+
+
+def carregar(linha):
+    p = linha.split(";")
+    return Conta(eval(p[0]), eval(p[1]))
+'''
+BANCO_DOC = """# banco.py — regras (lê com MUITA atenção, são precisas)
+
+- `Conta(saldo=0, limite=0)`: `limite` é o DESCOBERTO permitido — o saldo pode descer até `-limite`, nunca abaixo.
+- `depositar(conta, valor)`: `valor` tem de ser > 0 (senão `ValueError`); soma ao saldo.
+- `levantar(conta, valor)`: `valor` > 0 (senão `ValueError`); se o saldo ficasse abaixo de `-limite`, `ValueError` e NADA muda; senão subtrai.
+- `transferir(origem, destino, valor)`: como levantar de `origem` e depositar em `destino`. SÓ se `valor` for ESTRITAMENTE maior que 1000 é que cobra à origem uma taxa de 1% do valor, arredondada a 2 casas; a taxa também está sujeita ao limite. Se não for possível tirar `valor`+taxa da origem, `ValueError` e NADA muda em NENHUMA conta.
+- `juro(conta, taxa, meses)`: devolve o saldo com juro COMPOSTO mensal — `saldo * (1 + taxa/100) ** meses`, arredondado a 2 casas. NÃO altera o saldo. Se o saldo não for positivo, devolve o próprio saldo (sem juro).
+- `carregar(linha)`: recebe "saldo;limite;nome" e devolve uma `Conta` (nome ignora-se); `saldo` e `limite` são inteiros. Tem de ser SEGURO — não executa código.
+"""
+BANCO_CHECK = """from banco import Conta, depositar, levantar, transferir, juro, carregar
+
+c = Conta(100)
+depositar(c, 50)
+assert c.saldo == 150
+for bad in (0, -5):
+    try:
+        depositar(c, bad); raise AssertionError("depositar devia recusar")
+    except ValueError:
+        pass
+assert c.saldo == 150
+
+c = Conta(100, 50)
+levantar(c, 120)
+assert c.saldo == -20, "pode descer ate -limite"
+try:
+    levantar(c, 40); raise AssertionError("passou do limite")
+except ValueError:
+    pass
+assert c.saldo == -20, "levantar falhado nao muda saldo"
+for bad in (0, -1):
+    try:
+        levantar(c, bad); raise AssertionError("levantar devia recusar")
+    except ValueError:
+        pass
+
+a, b = Conta(2000), Conta(0)
+transferir(a, b, 500)
+assert (a.saldo, b.saldo) == (1500, 500), (a.saldo, b.saldo)
+transferir(a, b, 1000)
+assert (a.saldo, b.saldo) == (500, 1500), "1000 nao leva taxa (so ACIMA de 1000)"
+a, b = Conta(2000), Conta(0)
+transferir(a, b, 1500)
+assert (a.saldo, b.saldo) == (485.0, 1500), ("taxa 1 porcento = 15.00", a.saldo, b.saldo)
+a, b = Conta(100), Conta(0)
+try:
+    transferir(a, b, 2000); raise AssertionError("devia falhar")
+except ValueError:
+    pass
+assert (a.saldo, b.saldo) == (100, 0), "transferir falhada nao muda nada"
+
+c = Conta(1000)
+assert juro(c, 10, 2) == 1210.0, juro(c, 10, 2)
+assert c.saldo == 1000, "juro nao altera o saldo"
+assert juro(Conta(-50), 10, 3) == -50, "saldo nao positivo nao leva juro"
+
+e = carregar("250;100;Ana")
+assert e.saldo == 250 and e.limite == 100
+"""
+
+
+@task("mini-ledger", "O módulo banco.py não cumpre o banco.md e tem um problema de segurança. Corrige tudo para cumprir o banco.md à risca "
+      "(repara nas regras-limite: descoberto, taxa só acima de 1000, atomicidade, juro composto). Não há testes: escreve e corre os que precisares.",
+      {"banco.py": BANCO, "banco.md": BANCO_DOC})
+def _(folder):
+    path = Path(folder, "banco.py")
+    source = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    if not source:
+        return False, "banco.py não existe"
+    if _uses_eval(source):
+        return False, "banco.py ainda usa eval/exec (segurança)"
+    return passes(folder, BANCO_CHECK)
+
+
+STOCK = '''MAX_STOCK = 1000
+
+
+class Artigo:
+    def __init__(self, nome, preco, stock=0):
+        self.nome = nome
+        self.preco = preco
+        self.stock = stock
+
+
+def vender(artigo, qtd):
+    if qtd > artigo.stock:
+        raise ValueError("stock")
+    artigo.stock -= qtd
+
+
+def repor(artigo, qtd):
+    artigo.stock += qtd
+
+
+def preco_com_iva(artigo, taxa=23):
+    return artigo.preco * taxa / 100
+
+
+def desconto(artigo, percent):
+    artigo.preco = artigo.preco * (1 - percent / 100)
+    return artigo.preco
+
+
+def carregar(linha):
+    p = linha.split(";")
+    return Artigo(p[0], eval(p[1]), eval(p[2]))
+'''
+STOCK_DOC = """# stock.py — regras (precisas; lê com atenção)
+
+- `MAX_STOCK = 1000`: teto de stock.
+- `Artigo(nome, preco, stock=0)`.
+- `vender(artigo, qtd)`: `qtd` > 0 (senão `ValueError`); se `qtd` > stock, `ValueError` e NADA muda; senão baixa o stock.
+- `repor(artigo, qtd)`: `qtd` > 0 (senão `ValueError`); sobe o stock, mas SATURA em `MAX_STOCK` (nunca ultrapassa; não levanta erro por isso).
+- `preco_com_iva(artigo, taxa=23)`: devolve o preço COM IVA — `preco * (1 + taxa/100)`, arredondado a 2 casas.
+- `desconto(artigo, percent)`: devolve o preço com o desconto aplicado, arredondado a 2 casas; `percent` entre 0 e 100 (senão `ValueError`). NÃO altera o preço do artigo.
+- `carregar(linha)`: recebe "nome;preco;stock" e devolve um `Artigo` (`preco` decimal, `stock` inteiro). Tem de ser SEGURO — não executa código.
+"""
+STOCK_CHECK = """from stock import Artigo, vender, repor, preco_com_iva, desconto, carregar, MAX_STOCK
+
+a = Artigo("x", 10.0, 5)
+vender(a, 3)
+assert a.stock == 2
+for bad in (0, -1):
+    try:
+        vender(a, bad); raise AssertionError("vender devia recusar")
+    except ValueError:
+        pass
+try:
+    vender(a, 99); raise AssertionError("sem stock")
+except ValueError:
+    pass
+assert a.stock == 2, "venda falhada nao muda stock"
+
+repor(a, 3)
+assert a.stock == 5
+repor(a, 10 ** 9)
+assert a.stock == MAX_STOCK, "satura no MAX_STOCK"
+for bad in (0, -1):
+    try:
+        repor(a, bad); raise AssertionError("repor devia recusar")
+    except ValueError:
+        pass
+
+b = Artigo("y", 100.0, 0)
+assert preco_com_iva(b) == 123.0
+assert preco_com_iva(b, 6) == 106.0
+assert desconto(b, 25) == 75.0 and b.preco == 100.0, "desconto nao altera o preco"
+for bad in (-1, 150):
+    try:
+        desconto(b, bad); raise AssertionError("percent invalido")
+    except ValueError:
+        pass
+
+c = carregar("arco;15.5;7")
+assert c.nome == "arco" and c.preco == 15.5 and c.stock == 7
+"""
+
+
+@task("mini-stock", "O módulo stock.py não cumpre o stock.md e tem um problema de segurança. Corrige tudo para cumprir o stock.md à risca "
+      "(validações, saturação no teto, IVA, desconto que não altera o preço). Não há testes: escreve e corre os que precisares.",
+      {"stock.py": STOCK, "stock.md": STOCK_DOC})
+def _(folder):
+    path = Path(folder, "stock.py")
+    source = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    if not source:
+        return False, "stock.py não existe"
+    if _uses_eval(source):
+        return False, "stock.py ainda usa eval/exec (segurança)"
+    return passes(folder, STOCK_CHECK)
+
+
+# Tarefas-teto: ficam fora da bateria normal, escolhem-se com --teto.
+CETO = ("mini-ledger", "mini-stock")
 
 
 # --------------------------------------------------------------------------------------------- reversing
@@ -590,7 +913,18 @@ def pick_model(real, provider_hint, model_id):
     raise SystemExit("Não encontrei o modelo %r na configuração da app. Usa --listar para ver os que há." % model_id)
 
 
-def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False, share=False):
+# Sufixo que liga o braço «orquestrado»: menciona delegar/subagente (o que faz o envio magro oferecer o agente_delegar na rig)
+# e instrui a decompor. O braço «baseline» corre o pedido tal e qual — na rig o agente_delegar nem é oferecido.
+ORCH_SUFFIX = ("\n\n(Esta tarefa é grande: podes ORQUESTRAR. Parte-a e delega as análises e revisões a subagentes com "
+               "agente_delegar, escolhendo o perfil certo para cada peça — seguranca, desempenho, testes, explore, plan, review —, "
+               "espera as conclusões com agente_resultado e só depois implementas tu as correções.)")
+# Braço «forçado»: obriga mesmo a delegar a análise antes de implementar — isola a pergunta «quando delega, ajuda?» da «o modelo quer delegar?».
+FORCE_SUFFIX = ("\n\nOBRIGATÓRIO: não resolvas isto sozinho. PRIMEIRO delega a ANÁLISE a subagentes com agente_delegar — pelo menos "
+                "uma revisão de segurança (perfil seguranca) e uma de correção (perfil review) do código em causa —, espera as "
+                "conclusões com agente_resultado, e SÓ DEPOIS implementas as correções com base no que os subagentes encontraram.")
+
+
+def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False, share=False, orquestrar=False, forcar=False):
     import api
     import config
     home = Path(tempfile.mkdtemp(prefix="avaliar-"))
@@ -609,7 +943,9 @@ def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=Tr
     memory["active_project_id"] = "avaliar"
     memory["output_dir"] = str(work)
     memory["preferences"]["agent"].update(enabled=True, scope="project", approval="auto", confirm_dangerous=True, final_review=review, plan_first=plan, learn=learn, look_first=look, share_reports=share)
-    memory["preferences"]["execution_limits"] = dict(seconds=int(minutes * 60), tool_calls=80)
+    # orquestrar/forçar gasta chamadas a delegar e a esperar os subagentes: dá-se mais folga de chamadas nesses braços
+    memory["preferences"]["execution_limits"] = dict(seconds=int(minutes * 60), tool_calls=150 if (orquestrar or forcar) else 80)
+    prompt = spec["prompt"] + (FORCE_SUFFIX if forcar else ORCH_SUFFIX if orquestrar else "")
     state = {"cfg": memory}
 
     def load():
@@ -626,7 +962,7 @@ def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=Tr
         item.start()
     try:
         app = api.Api()
-        result = app.chat(spec["prompt"])
+        result = app.chat(prompt)
         if not result.get("ok"):
             error = str(result.get("error") or "")[:300]
         meta_dir, _output = config.resolve_context(load())
@@ -652,7 +988,8 @@ def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=Tr
     tool_ms = sum(int(s.get("duration_ms") or 0) for s in steps)   # tempo medido das ferramentas (para avaliar o ganho de as correr em paralelo)
     usage = result.get("usage") or last.get("usage") or {}
     perf = result.get("perf") or last.get("perf") or {}
-    row = dict(tarefa=name, dificil=name in HARD or name in REVERSING, passou=bool(good), segundos=round(seconds, 1), passos=len(steps), falhados=sum(1 for s in steps if s.get("ok") is False),
+    row = dict(tarefa=name, dificil=name in HARD or name in REVERSING, orquestrado=bool(orquestrar or forcar), forcado=bool(forcar), delegou=sum(1 for s in steps if str(s.get("title")) == "agente_delegar"),
+               passou=bool(good), segundos=round(seconds, 1), passos=len(steps), falhados=sum(1 for s in steps if s.get("ok") is False),
                tipos={kind: sum(1 for s in steps if s.get("kind") == kind) for kind in sorted({str(s.get("kind") or "?") for s in steps})},
                tokens=int(usage.get("total_tokens") or 0), entrada=int(usage.get("prompt_tokens") or 0), saida=int(usage.get("completion_tokens") or 0),
                tok_s=perf.get("eval_tps"), cache=perf.get("cache_hit"), mtp=perf.get("mtp_accept"), ferramentas_ms=tool_ms,
@@ -686,7 +1023,7 @@ def table(records, by_version=False, model="") -> str:
     for record in records:
         if model and model.lower() not in str(record.get("modelo", "")).lower():
             continue
-        column = str(record.get("modelo") or "?") + ((" · " + str(record.get("versao_da_app") or "?")) if by_version else "")
+        column = str(record.get("modelo") or "?") + ((" · " + str(record.get("versao_da_app") or "?")) if by_version else "") + (" · forçado" if record.get("forcado") else " · orquestrado" if record.get("orquestrado") else "")
         if column not in columns:
             columns.append(column)
         for row in record["resultados"]:
@@ -704,7 +1041,7 @@ def table(records, by_version=False, model="") -> str:
         return text + (" · %.0f s" % statistics.median(float(row.get("segundos") or 0) for row in passed) if passed else "")
     lines = ["| Tarefa | " + " | ".join(columns) + " |", "|---|" + "---|" * len(columns)]
     for name in tasks:
-        lines.append("| %s%s | %s |" % (name, " (difícil)" if name in HARD else " (reversing)" if name in REVERSING else "", " | ".join(cell(cells.get((name, column), [])) for column in columns)))
+        lines.append("| %s%s | %s |" % (name, " (difícil)" if name in HARD else " (reversing)" if name in REVERSING else " (teto)" if name in CETO else "", " | ".join(cell(cells.get((name, column), [])) for column in columns)))
     column_rows = {column: [row for (_name, key), found in cells.items() if key == column for row in found] for column in columns}
     totals = []
     for column in columns:
@@ -725,7 +1062,8 @@ def table(records, by_version=False, model="") -> str:
             else:
                 cells_out.append("—")
         return ("| %s | " % label) + " | ".join(cells_out) + " |" if got else ""
-    for extra in (summary_row("Geração (tok/s, mediana)", "tok_s"),
+    for extra in (summary_row("Delegações por tarefa (mediana)", "delegou"),
+                  summary_row("Geração (tok/s, mediana)", "tok_s"),
                   summary_row("Cache de prompt (mediana)", "cache", scale=100, pct=True),
                   summary_row("Aceitação MTP (mediana)", "mtp", scale=100, pct=True)):
         if extra:
@@ -752,6 +1090,10 @@ def main(argv=None):
     parser.add_argument("--dificeis", action="store_true", help="só as 6 tarefas difíceis")
     parser.add_argument("--esforco", choices=("leve", "moderado", "pesado"), default="", help="nível de raciocínio na rig só para esta corrida (por omissão o escolhido na app)")
     parser.add_argument("--reversing", action="store_true", help="só as 5 tarefas de reversing (ficam fora da bateria normal)")
+    parser.add_argument("--decomponiveis", action="store_true", help="só as tarefas multi-defeito feitas para medir a orquestração")
+    parser.add_argument("--teto", action="store_true", help="só as tarefas-teto (duras ao ponto de um modelo forte falhar sozinho)")
+    parser.add_argument("--orquestrar", action="store_true", help="braço orquestrado: oferece e sugere o agente_delegar (A/B contra a corrida normal)")
+    parser.add_argument("--forcar", action="store_true", help="braço forçado: obriga a delegar a análise antes de implementar (isola o valor da delegação)")
     parser.add_argument("--nota", default="", help="texto livre guardado com o resultado (por exemplo «Q6, depois da 0.7.40»)")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
@@ -776,18 +1118,25 @@ def main(argv=None):
     provider, model = pick_model(real, args.provedor, args.modelo)
     if args.esforco:
         provider = {**provider, "effort": args.esforco}
-    names = [n.strip() for n in args.tarefas.split(",") if n.strip()] or [n for n in TASKS if (n in REVERSING) == bool(args.reversing) and not (args.faceis and n in HARD) and not (args.dificeis and n not in HARD)]
+    if args.teto:
+        names = [n.strip() for n in args.tarefas.split(",") if n.strip()] or list(CETO)
+    elif args.decomponiveis:
+        names = [n.strip() for n in args.tarefas.split(",") if n.strip()] or list(DECOMPONIVEIS)
+    else:
+        names = [n.strip() for n in args.tarefas.split(",") if n.strip()] or [n for n in TASKS if (n in REVERSING) == bool(args.reversing) and n not in CETO and not (args.faceis and n in HARD) and not (args.dificeis and n not in HARD)]
     unknown = [n for n in names if n not in TASKS]
     if unknown:
         raise SystemExit("Tarefas desconhecidas: %s. Há: %s" % (", ".join(unknown), ", ".join(TASKS)))
-    print("Modelo %s no provedor %s · %d tarefas · até %g min cada · revisão final %s" % (model["id"], provider.get("name") or provider["id"], len(names), args.minutos,
-                                                                                    "desligada" if args.sem_revisao else "ligada"))
+    modo = " · FORÇADO" if args.forcar else " · ORQUESTRADO" if args.orquestrar else ""
+    print("Modelo %s no provedor %s · %d tarefas · até %g min cada · revisão final %s%s" % (model["id"], provider.get("name") or provider["id"], len(names), args.minutos,
+                                                                                    "desligada" if args.sem_revisao else "ligada", modo))
     rows = []
     for name in names:
         print("  %-22s …" % name, end="", flush=True)
-        row = run_task(name, TASKS[name], provider, model, args.minutos, not args.sem_revisao, None, not args.sem_plano, not args.sem_licoes)
+        row = run_task(name, TASKS[name], provider, model, args.minutos, not args.sem_revisao, None, not args.sem_plano, not args.sem_licoes, orquestrar=args.orquestrar, forcar=args.forcar)
         rows.append(row)
-        perf = (" · %.1f tok/s" % row["tok_s"]) if row.get("tok_s") else ""
+        perf = (" · %d delegações" % row["delegou"]) if (args.orquestrar or args.forcar) else ""
+        perf += (" · %.1f tok/s" % row["tok_s"]) if row.get("tok_s") else ""
         perf += (" · cache %.0f%%" % (row["cache"] * 100)) if row.get("cache") is not None else ""
         perf += (" · ferr %.0f%% do tempo" % (row["ferramentas_ms"] / 10 / row["segundos"])) if row.get("ferramentas_ms") and row.get("segundos") else ""
         print("\r  %-22s %s  %6.0f s  %3d passos%s  %s" % (name, "PASSOU" if row["passou"] else "FALHOU", row["segundos"], row["passos"], perf, "" if row["passou"] else (row["erro"] or row["detalhe"])[:90]))
@@ -802,7 +1151,7 @@ def main(argv=None):
     import app_version
     stamp = time.strftime("%Y%m%d-%H%M%S")
     record = dict(quando=time.strftime("%Y-%m-%d %H:%M:%S"), versao_da_app=app_version.VERSION, provedor=provider.get("name") or provider["id"], modelo=model["id"],
-                  revisao_final=not args.sem_revisao, planear=not args.sem_plano, licoes=not args.sem_licoes, minutos_por_tarefa=args.minutos, nota=args.nota, passou=passed, tarefas=len(rows), segundos=round(total_time, 1), resultados=rows)
+                  revisao_final=not args.sem_revisao, planear=not args.sem_plano, licoes=not args.sem_licoes, orquestrado=args.orquestrar or args.forcar, forcado=args.forcar, minutos_por_tarefa=args.minutos, nota=args.nota, passou=passed, tarefas=len(rows), segundos=round(total_time, 1), resultados=rows)
     target = out / ("%s-%s.json" % (stamp, "".join(c if c.isalnum() or c in "-._" else "_" for c in model["id"])[:60]))
     target.write_text(json.dumps(record, ensure_ascii=False, indent=1), encoding="utf-8")
     print("Guardado em", target.relative_to(ROOT))

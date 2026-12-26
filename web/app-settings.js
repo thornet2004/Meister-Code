@@ -581,6 +581,40 @@ async function loadSentReports() {
   }
 }
 
+// Trabalhos que o modelo não acabou (0.7.73): guardados na rig; neste PC só os que esperam envio.
+function renderFailures(rows) {
+  const list = $("#ag-failures-list");
+  $("#ag-failures-count").textContent = String(rows.length);
+  const clear = $("#ag-failures-clear");
+  clear.hidden = !rows.length;
+  clear.textContent = "Apagar o registo";
+  delete clear.dataset.sure;
+  list.textContent = "";
+  for (const row of rows.length ? rows : [null]) {
+    const item = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = !row ? "Ainda não há nenhum." : `${row.quando} · ${row.modelo} · ${row.tarefa} — ${row.motivo}`
+      + (row.na_rig ? " (na rig)" : " (ainda só neste PC)");
+    item.appendChild(text);
+    list.appendChild(item);
+  }
+}
+async function loadFailures() {
+  const res = await call("get_failures");
+  if (res && res.ok) renderFailures(res.failures || []);
+}
+async function clearFailures() {
+  const clear = $("#ag-failures-clear");
+  if (!clear.dataset.sure) {   // apaga também na rig e não se recupera: pede um segundo clique
+    clear.dataset.sure = "1";
+    clear.textContent = "Apagar tudo, também na rig? Carrega outra vez";
+    return;
+  }
+  const res = await call("clear_failures");
+  if (res && res.ok) renderFailures(res.failures || []);
+  else { delete clear.dataset.sure; clear.textContent = (res && res.error) || "Não consegui apagar"; }
+}
+
 async function loadLessons() {
   const res = await call("get_lessons");
   if (res && res.ok) renderLessons(res.lessons || []);

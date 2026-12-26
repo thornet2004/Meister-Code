@@ -131,6 +131,10 @@
   "defaults": [],
   "params": []
  },
+ "clear_failures": {
+  "defaults": [],
+  "params": []
+ },
  "clear_semantic_index": {
   "defaults": [],
   "params": []
@@ -305,6 +309,10 @@
   "params": []
  },
  "get_execution_limits": {
+  "defaults": [],
+  "params": []
+ },
+ "get_failures": {
   "defaults": [],
   "params": []
  },

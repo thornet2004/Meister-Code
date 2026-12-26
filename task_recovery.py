@@ -75,7 +75,7 @@ class Journal:
             data=self.load();data.update(state=state,updated_at=time.time());self.save(data)
     def unknown(self):return [a for a in self.load()['actions'] if a['mutating'] and a['state'] in ('started','uncertain')]
     def previous_effect(self,call):
-        name=call.get('name','');dangerous=name in ('executar_comando','processo_iniciar','agente_delegar','ferramentas_executar','gerar_imagem','gerar_video','gerar_audio','project_hook') or name.startswith('mcp_')
+        name=call.get('name','');dangerous=name in ('executar_comando','processo_iniciar','agente_delegar','ferramentas_executar','gerar_imagem','gerar_video','gerar_audio','gerar_modelo_3d','project_hook') or name.startswith('mcp_')
         if not dangerous:return None
         data=self.load();key=fingerprint(call)
         return next((a for a in reversed(data['actions']) if a['fingerprint']==key and a['attempt']<data['attempt'] and a['state'] not in ('started','uncertain') and a.get('outcome')!='not_run'),None)

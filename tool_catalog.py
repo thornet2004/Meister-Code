@@ -79,6 +79,20 @@ RIG_TOOLS = {
 }
 
 
+# Peças 3D para imprimir, geradas na rig (0.7.74). Só com a rig ligada pelo porteiro (ver _available_tools).
+MODEL3D_TOOLS = {
+    "gerar_modelo_3d": tool("gerar_modelo_3d",
+        "Gera na RIG um modelo 3D pronto a imprimir (ficheiro STL na pasta do projecto) a partir de uma descrição OU de uma imagem. Serve para formas livres: "
+        "figuras, animais, miniaturas, decoração. NÃO serve para peças com medidas certas (caixas, suportes, encaixes, roscas): para essas escreve "
+        "um ficheiro .scad e entrega-o; se o OpenSCAD não estiver instalado, diz ao utilizador para o abrir lá e exportar o STL, sem instalares nada nem converteres à mão. Demora 2 a 5 minutos e espera pelo resultado; pede uma peça de cada vez. Devolve o ficheiro, as medidas e os "
+        "avisos (diz ao utilizador se a peça ficou oca) e mostra uma pré-visualização na conversa.",
+        {"descricao": {"type": "string", "description": "O objeto, sozinho e inteiro, com a pose e o estilo (sem cenário). Em inglês sai melhor. Dispensa-se se deres uma imagem."},
+         "imagem": {"type": "string", "description": "Caminho de uma imagem PNG, JPEG ou WebP com o objeto inteiro à vista, em vez da descrição. O fundo é tirado sozinho."},
+         "altura_mm": {"type": "number", "description": "Altura da peça impressa, de 5 a 500 mm (por omissão 100)."},
+         "nome": {"type": "string", "description": "Nome do ficheiro, sem extensão."}}),
+}
+
+
 def describe_tools(tools, brief=False, hidden=()):
     """Lista das ferramentas para as instruções. ``brief``: só os nomes (a descrição de cada uma já vai no esquema enviado ao
     modelo; repeti-la aqui custava ~3 400 tokens, medido a 04/12/2026). ``hidden``: grupos que ficaram de fora neste turno."""
@@ -175,6 +189,7 @@ _SLIM_GROUPS = [
     ('bases de dados SQLite', r'sqlite|base de dados|bases de dados|\.db\b|\bsql\b|tabela', {'sqlite_schema', 'sqlite_consultar', 'sqlite_executar'}),
     ('Excel', r'excel|\.xlsx?\b|\.xlsm\b|folha de c[aá]lculo', {'excel_analisar'}),
     ('imagem, vídeo e áudio', r'imagem|imagens|foto|desenh|v[ií]deo|[aá]udio|\bvoz\b|logotipo|[ií]cone|ilustra', {'gerar_imagem', 'gerar_video', 'gerar_audio'}),
+    ('modelos 3D para imprimir', r'\b3d\b|\bstl\b|imprim|impress[aãoõ]|impressora|miniatura|estatueta|escultura|figura|bonec', {'gerar_modelo_3d'}),
     ('memória e base de conhecimento', r'mem[oó]ria|lembra|esquece|conhecimento|\bnotas?\b|memoriza',
      {'memoria_guardar', 'memoria_relacionar', 'memoria_consultar', 'memoria_esquecer', 'conhecimento_guardar', 'conhecimento_procurar', 'conhecimento_ler', 'conhecimento_apagar'}),
     ('biblioteca de projectos', r'biblioteca|refer[eê]ncia|exemplo|estilo|como fiz|j[aá] fiz|outros? projec?tos?|meus projec?tos|parecido|semelhante|igual ao|conversas? (antiga|anterior|passada)|codex|claude|como resolv',

@@ -181,6 +181,131 @@ if __name__ == "__main__":
 '''},
 })
 
+SOLUTIONS.update({
+    "auditar-conta": {"conta.py": '''class Conta:
+    def __init__(self, saldo=0):
+        self.saldo = saldo
+
+    def depositar(self, valor):
+        self.saldo += valor
+
+    def levantar(self, valor):
+        if valor > self.saldo:
+            raise ValueError("saldo insuficiente")
+        self.saldo -= valor
+
+    def juro(self, taxa):
+        return round(self.saldo * (1 + taxa / 100), 2)
+
+
+def carregar(texto):
+    return Conta(int(texto.split(";")[0]))
+'''},
+    "triar-lista": {"lista.py": '''from collections import Counter
+
+
+def mediana(numeros):
+    o = sorted(numeros)
+    n = len(o)
+    m = n // 2
+    return o[m] if n % 2 else (o[m - 1] + o[m]) / 2
+
+
+def moda(numeros):
+    c = Counter(numeros)
+    alto = max(c.values())
+    return min(k for k, v in c.items() if v == alto)
+
+
+def avaliar_regra(regra, x):
+    if regra == "par":
+        return x % 2 == 0
+    if regra == "positivo":
+        return x > 0
+    if regra == "maior10":
+        return x > 10
+    raise ValueError("regra desconhecida")
+'''},
+    "mini-ledger": {"banco.py": '''class Conta:
+    def __init__(self, saldo=0, limite=0):
+        self.saldo = saldo
+        self.limite = limite
+
+
+def depositar(conta, valor):
+    if valor <= 0:
+        raise ValueError("valor")
+    conta.saldo += valor
+
+
+def levantar(conta, valor):
+    if valor <= 0:
+        raise ValueError("valor")
+    if conta.saldo - valor < -conta.limite:
+        raise ValueError("limite")
+    conta.saldo -= valor
+
+
+def transferir(origem, destino, valor):
+    if valor <= 0:
+        raise ValueError("valor")
+    taxa = round(valor * 0.01, 2) if valor > 1000 else 0
+    if origem.saldo - (valor + taxa) < -origem.limite:
+        raise ValueError("limite")
+    origem.saldo -= valor + taxa
+    destino.saldo += valor
+
+
+def juro(conta, taxa, meses):
+    if conta.saldo <= 0:
+        return conta.saldo
+    return round(conta.saldo * (1 + taxa / 100) ** meses, 2)
+
+
+def carregar(linha):
+    p = linha.split(";")
+    return Conta(int(p[0]), int(p[1]))
+'''},
+    "mini-stock": {"stock.py": '''MAX_STOCK = 1000
+
+
+class Artigo:
+    def __init__(self, nome, preco, stock=0):
+        self.nome = nome
+        self.preco = preco
+        self.stock = stock
+
+
+def vender(artigo, qtd):
+    if qtd <= 0:
+        raise ValueError("qtd")
+    if qtd > artigo.stock:
+        raise ValueError("stock")
+    artigo.stock -= qtd
+
+
+def repor(artigo, qtd):
+    if qtd <= 0:
+        raise ValueError("qtd")
+    artigo.stock = min(MAX_STOCK, artigo.stock + qtd)
+
+
+def preco_com_iva(artigo, taxa=23):
+    return round(artigo.preco * (1 + taxa / 100), 2)
+
+
+def desconto(artigo, percent):
+    if not 0 <= percent <= 100:
+        raise ValueError("percent")
+    return round(artigo.preco * (1 - percent / 100), 2)
+
+
+def carregar(linha):
+    p = linha.split(";")
+    return Artigo(p[0], float(p[1]), int(p[2]))
+'''},
+})
+
 
 class BenchTests(unittest.TestCase):
     def setUp(self):

@@ -36,9 +36,10 @@ from local_tools import GraphMemory, git_query, scoped_path, sqlite_run
 from pathlib import Path
 from read_ledger import ReadLedger
 from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, location as recovery_location
-from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
+from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
 import help_model
+import failure_log
 import work_reports
 import browser_view
 
@@ -230,9 +231,34 @@ class ChatApi:
         if hidden:agent_ctx['_hidden_tools'] = hidden
         return tools
 
+    @staticmethod
+    def _is_rig(cfg, provider):
+        return provider.get('id') == (rig.find(cfg) or {}).get('id')
+
+    def _record_failure(self, cfg, agent_ctx, adapter, provider, model, state, why, user_text, steps, answer, shared, before=None):
+        """Regista na rig um trabalho que o modelo não acabou e, com `shared`, manda também a ficha. Nunca levanta erro."""
+        try:
+            if not agent_ctx or not agent_ctx.get('on') or agent_ctx.get('voice'):return
+            clean = work_reports.clean
+            key = failure_log.add(failure_log.path(), model_id=(model or {}).get('id'), state=state, why=clean(why), task=' '.join(clean(user_text).split()),
+                                  summary=work_reports.digest(user_text, steps, answer, state, before), share=bool(shared))
+            self._deliver_failures(cfg, agent_ctx)
+            if shared:
+                work_reports.write(adapter, provider, model, shared, user_text=user_text, steps=steps, answer=answer, state=state, before=before, failure=key)
+        except Exception:  # noqa: BLE001  (o registo é um extra: nunca estraga o pedido)
+            pass
+
+    @staticmethod
+    def _deliver_failures(cfg, agent_ctx):
+        try:
+            if agent_ctx.get('share_reports', True):
+                failure_log.deliver(work_reports.target(cfg))
+        except Exception:  # noqa: BLE001
+            pass
+
     def _run_chat_turn(self, cfg, conv, meta_dir, output_dir, user_text, resume_run=None, resume_instruction=''):
         """Corre o modelo sobre a conversa atual; o último item já é a pergunta."""
-        agent_ctx=None;journal=None;turn_state='error';token=str(Path(meta_dir).resolve())
+        agent_ctx=None;journal=None;provider=model=None;steps=[];worked=False;turn_state='error';token=str(Path(meta_dir).resolve())
         with self._turn_lock:
             if token in self._active_contexts:return _err('Já existe um pedido em execução neste contexto.')
             self._active_contexts.add(token)
@@ -351,7 +377,7 @@ class ChatApi:
             reported_cost = None  # soma do custo devolvido pelo provedor, quando vem
             cancelled = False
             turn_state='completed';last_reply=''
-            validation_report=None;validation_rounds=0;last_validation=None;auto_continues=0;stall_nudges=0;worked=False;rounds=0;was_cut=False
+            validation_report=None;validation_rounds=0;last_validation=None;auto_continues=0;stall_nudges=0;worked=False;rounds=0;was_cut=False;unfinished=0
             pin = '' if voice else _pinned_request(conv)
             buffer = []
             last_flush = [0.0]
@@ -615,6 +641,8 @@ class ChatApi:
                                               'O modelo escreveu que pedia ajuda mas não chamou a ferramenta: nenhum pedido saiu' if claimed else
                                               'O modelo parou com %d tarefa(s) por concluir' % len(pending)) + '; foi avisado e o pedido continuou (%d/2).' % stall_nudges, ok=True))
                             continue
+                        # acabou com a lista que fez NESTE pedido por concluir, e sem ser para perguntar nada: conta como falha (failure_log)
+                        unfinished = 0 if reply.rstrip().endswith('?') or not any(s.get('title') == 'tarefas_definir' and s.get('ok') for s in steps) else len(pending)
                         if not agent_ctx.get('_end_hooks_done'):
                             agent_ctx['_end_hooks_done']=True
                             if not self._project_hooks('task_end','',agent_ctx,meta_dir,steps):
@@ -773,6 +801,8 @@ class ChatApi:
                         if not vision:model_messages = _without_images(model_messages)
                     if help_handoff:  # daqui em diante responde o modelo de ajuda, com a mesma conversa, as ferramentas e os ficheiros
                         help_handoff = False
+                        self._record_failure(cfg, agent_ctx, chat_adapter, provider, model, 'handed_over', failure_log.WHY['handed_over'], user_text, steps,
+                                             '\n\n'.join(parts), shared if self._is_rig(cfg, provider) else None)
                         provider, model, help_model_sel, code_model = help_provider, help_model_sel, None, None
                         chat_adapter = providers.get_chat_adapter(provider.get('kind', ''))
                         tools = [t for t in tools if t['function']['name'] not in (CODE_HANDOFF, help_model.HELP_TOOL)]
@@ -857,20 +887,29 @@ class ChatApi:
             journal.progress(assistant_text,steps,usage_totals);journal.finish(turn_state)
             self._touch_conversation(cfg, user_text)
             before = work_reports.previous_work(conv[:-1])
-            if (shared and agent_ctx.get('share_reports', True) and provider.get('id') == (rig.find(cfg) or {}).get('id')
-                    and work_reports.worth(steps, limits.nudges, turn_state, before)):
-                work_reports.write(chat_adapter, provider, model, shared, user_text=user_text, steps=steps, answer=assistant_text, state=turn_state,
+            to_rig = shared if agent_ctx.get('share_reports', True) and self._is_rig(cfg, provider) else None
+            self._deliver_failures(cfg, agent_ctx)   # o que ficou na fila de pedidos anteriores
+            why = failure_log.reason(turn_state, stop_reason, unfinished, bool(limits.nudges) or sum(1 for s in steps if s.get('ok') is False) >= 2)
+            if why:   # não acabou: regista-se sempre, sem depender do modelo (0.7.73)
+                self._record_failure(cfg, agent_ctx, chat_adapter, provider, model, 'unfinished' if turn_state == 'completed' else turn_state, why, user_text, steps,
+                                     assistant_text, None if cancelled else to_rig, before)
+            elif to_rig and work_reports.worth(steps, limits.nudges, turn_state, before):
+                work_reports.write(chat_adapter, provider, model, to_rig, user_text=user_text, steps=steps, answer=assistant_text, state=turn_state,
                                    validated=bool(validation_report and validation_report.get('state') == 'passed'), before=before)
+            elif to_rig:
+                work_reports.retry(chat_adapter, provider, model, to_rig)   # uma falha antiga que não chegou à rig
             self._maybe_precompute_compaction(meta_dir, cfg)  # perto do limite da janela, adianta o resumo em segundo plano
             return _ok()
         except providers.ProviderError as exc:
             turn_state='error'
+            if worked:self._record_failure(cfg, agent_ctx, None, provider, model, 'error', str(exc), user_text, steps, '', None)
             conv.append(_error_turn(str(exc)))
             _save_conversation(conv, meta_dir)
             self._touch_conversation(cfg, user_text)
             return _err(str(exc))
         except Exception as exc:  # noqa: BLE001
             turn_state='error'
+            if worked:self._record_failure(cfg, agent_ctx, None, provider, model, 'error', _fmt_exc(exc), user_text, steps, '', None)
             try:
                 conv.append(_error_turn(_fmt_exc(exc)))
                 _save_conversation(conv, meta_dir)
@@ -1206,6 +1245,8 @@ class ChatApi:
             return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx)
         if name in LOCAL_TOOLS or name in RIG_TOOLS:
             return self._dispatch_local_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx, meta_dir, output_dir)
+        if name in MODEL3D_TOOLS:
+            return self._generate_model3d(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
         if name in CODING_TOOLS:
             return self._dispatch_coding_tool(name,tc.get('arguments') or {},agent_ctx,steps)
         if name in _AGENT_TOOL_NAMES:
@@ -1563,6 +1604,53 @@ class ChatApi:
         except Exception as exc:
             steps.append({"kind":"tool","title":name,"body":str(exc),"ok":False})
             return json.dumps({"error":str(exc)},ensure_ascii=False)
+
+    def _generate_model3d(self, cfg, args, generated, steps, agent_ctx, meta_dir, output_dir) -> str:
+        """``gerar_modelo_3d``: pede a peça à rig, grava o STL na pasta do projecto e mostra a pré-visualização na conversa."""
+        import model3d
+        try:
+            if not agent_ctx.get('on'):
+                raise ValueError('Modo agente desativado.')
+            where = work_reports.target(cfg)
+            if not where:
+                raise ValueError('A rig não está ligada.')
+            description, source, image = str(args.get('descricao') or '').strip()[:1200], str(args.get('imagem') or '').strip(), None
+            if not description and not source:
+                raise ValueError('Falta a descrição ou a imagem da peça.')
+            try:
+                height = float(args.get('altura_mm') or 100)
+            except (TypeError, ValueError):
+                raise ValueError('A altura tem de ser um número de milímetros.') from None
+            if not 5 <= height <= 500:
+                raise ValueError('A altura tem de estar entre 5 e 500 mm.')
+            context = {**agent_ctx, 'base': str(output_dir)}
+            if source:
+                path = scoped_path(source, context)
+                if not path.is_file() or path.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp'):
+                    raise ValueError('Não encontrei essa imagem (PNG, JPEG ou WebP): ' + source)
+                if path.stat().st_size > model3d.MAX_IMAGE:
+                    raise ValueError('A imagem é grande demais (máximo 12 MB).')
+                image = path.read_bytes()
+            name = model3d.file_name(args.get('nome'), Path(source).stem if source else description)
+            folder = Path(output_dir)
+            if not self._approve('write', 'Gerar um modelo 3D na rig', '%s\n→ %s (%g mm de altura)' % (source or description, model3d.free_path(folder, name), height), agent_ctx):
+                raise ValueError('Modelo 3D recusado pelo utilizador.')
+            data, preview, info = model3d.generate(where, description, image, height, self._cancel_chat.is_set)
+            folder.mkdir(parents=True, exist_ok=True)
+            target = model3d.free_path(folder, name)
+            target.write_bytes(data)
+            result = dict(ok=True, ficheiro=str(target), **model3d.summary(info))
+            if preview:
+                entry = storage.save_media([preview], dict(prompt='Pré-visualização de ' + target.name, provider_name='Rig'), str(output_dir), meta_dir, ext='png')[0]
+                entry['mcp_preview'] = True   # vai também ao modelo, se ele lê imagens: confere a peça antes de a dar por boa
+                generated.append(entry)
+                result['nota'] = 'A pré-visualização (a imagem de origem e a peça vista de três lados) já aparece na conversa.'
+            text = json.dumps(result, ensure_ascii=False)
+            steps.append(dict(kind='tool', title='gerar_modelo_3d', body=text[:2000], ok=True))
+            return text
+        except (ValueError, OSError, model3d.Model3dError) as exc:
+            steps.append(dict(kind='tool', title='gerar_modelo_3d', body=str(exc), ok=False))
+            return 'Erro em gerar_modelo_3d: %s' % exc
 
     def _dispatch_media_tool(self, cfg, tool_call, generated, meta_dir, output_dir) -> str:
         name = tool_call.get("name", "")

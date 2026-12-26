@@ -62,10 +62,11 @@ from terminal import PowerShellSession
 from terminal_interactive import InteractiveShell
 from mcp_bridge import MCPManager
 from mcp_oauth import OAuthJobs
-from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, RIG_TOOLS, _TOOLS, _AGENT_TOOLS
+from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, _TOOLS, _AGENT_TOOLS
 from agent_runtime import PROFILES,READ_TOOLS,AgentTasks
 import project_validation
 import system_diagnostics
+import work_reports
 from release_updates import Updates
 from app_version import VERSION
 from coding_lsp import LanguageServers
@@ -210,6 +211,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         if self._window is not None and sys.platform == "win32":
             tools += list(BROWSER_TOOLS.values())
         if agent_ctx.get('on') and rig_on:tools += list(RIG_TOOLS.values())
+        if agent_ctx.get('on') and work_reports.target(cfg):tools += list(MODEL3D_TOOLS.values())  # qualquer chave do porteiro, não só a do dono
         if agent_ctx.get('on'):tools += list(CODING_TOOLS.values())
         if agent_ctx.get('on'):tools += list(AGENT_TOOLS.values())
         _meta, workspace = config.resolve_context(cfg)
@@ -332,6 +334,29 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
         """Os relatórios de trabalhos que esta app enviou para a rig (Configurações → Agente)."""
         import work_reports
         return {"ok": True, "reports": work_reports.sent()[::-1]}
+
+    def get_failures(self) -> dict:
+        """Os trabalhos que o modelo não conseguiu acabar: os da rig e os que ainda esperam envio (Configurações → Agente)."""
+        import failure_log
+        where = self._failures_target()
+        found = failure_log.rows(where)
+        failure_log.deliver(where)
+        return {"ok": True, "failures": found["falhas"], "rig": found["rig"]}
+
+    @staticmethod
+    def _failures_target():
+        import work_reports
+        cfg = config.load_config()
+        return work_reports.target(cfg) if cfg["preferences"]["agent"].get("share_reports", True) else None
+
+    def clear_failures(self) -> dict:
+        import failure_log
+        try:
+            if not failure_log.clear(self._failures_target()):
+                return _err("A rig não respondeu ou não deixa esta chave apagar o registo. Não foi apagado nada.")
+        except Exception as exc:  # noqa: BLE001
+            return _err(str(exc))
+        return self.get_failures()
 
     def forget_lesson(self, lesson_id: str) -> dict:
         import lessons
