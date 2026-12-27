@@ -1245,6 +1245,8 @@ class ChatApi:
             return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx)
         if name in LOCAL_TOOLS or name in RIG_TOOLS:
             return self._dispatch_local_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx, meta_dir, output_dir)
+        if name == 'peca_openscad':
+            return self._build_scad(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
         if name in MODEL3D_TOOLS:
             return self._generate_model3d(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
         if name in CODING_TOOLS:
@@ -1651,6 +1653,50 @@ class ChatApi:
         except (ValueError, OSError, model3d.Model3dError) as exc:
             steps.append(dict(kind='tool', title='gerar_modelo_3d', body=str(exc), ok=False))
             return 'Erro em gerar_modelo_3d: %s' % exc
+
+    def _build_scad(self, cfg, args, generated, steps, agent_ctx, meta_dir, output_dir) -> str:
+        """``peca_openscad``: a rig compila e mede um ``.scad`` do projecto; o STL fica ao lado e a vista aparece na conversa."""
+        import model3d
+        try:
+            if not agent_ctx.get('on'):
+                raise ValueError('Modo agente desativado.')
+            where = work_reports.target(cfg)
+            if not where:
+                raise ValueError('A rig não está ligada.')
+            source = scoped_path(str(args.get('ficheiro') or '').strip(), {**agent_ctx, 'base': str(output_dir)})
+            if source.suffix.lower() != '.scad' or not source.is_file():
+                raise ValueError('Não encontrei esse ficheiro .scad. Escreve-o primeiro e dá o caminho dele.')
+            code = source.read_text(encoding='utf-8-sig', errors='replace')
+            if not code.strip() or len(code) > model3d.MAX_SCAD:
+                raise ValueError('O .scad está vazio ou é grande demais.')
+            size = args.get('medidas_mm') or None
+            try:
+                size = [float(value or 0) for value in size] if size else None
+            except (TypeError, ValueError):
+                size = [0]
+            if size and (len(size) != 3 or not all(0 <= value <= 5000 for value in size)):
+                raise ValueError('medidas_mm são três números: [X, Y, Z] em milímetros.')
+            try:
+                holes = None if args.get('furos') in (None, '') else int(args['furos'])
+            except (TypeError, ValueError):
+                raise ValueError('furos é um número inteiro.') from None
+            target = model3d.built_path(source)
+            if not self._approve('write', 'Compilar uma peça na rig', '%s\n→ %s' % (source, target), agent_ctx):
+                raise ValueError('Peça recusada pelo utilizador.')
+            result, data, preview = model3d.compile_scad(where, code, size, holes)
+            if data:
+                target.write_bytes(data)
+                result['ficheiro'] = str(target)
+            if preview:
+                entry = storage.save_media([preview], dict(prompt='Vistas de ' + target.name, provider_name='Rig'), str(output_dir), meta_dir, ext='png')[0]
+                entry['mcp_preview'] = True   # o modelo que lê imagens confere a forma; o relatório confere as medidas
+                generated.append(entry)
+            text = json.dumps(result, ensure_ascii=False)
+            steps.append(dict(kind='tool', title='peca_openscad', body=result['relatorio'][:2000], ok=result['ok']))
+            return text
+        except (ValueError, OSError, model3d.Model3dError) as exc:
+            steps.append(dict(kind='tool', title='peca_openscad', body=str(exc), ok=False))
+            return 'Erro em peca_openscad: %s' % exc
 
     def _dispatch_media_tool(self, cfg, tool_call, generated, meta_dir, output_dir) -> str:
         name = tool_call.get("name", "")

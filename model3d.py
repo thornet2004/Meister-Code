@@ -105,6 +105,51 @@ def generate(where, description='', image=None, height=100.0, cancelled=lambda: 
     return data, preview, info if isinstance(info, dict) else {}
 
 
+MARK = b'MeisterCode: peca do .scad com o mesmo nome'   # cabeçalho do STL: diz que é nosso e se pode refazer
+MAX_SCAD = 60000
+
+
+def _fetch(where, ident, what, limit):
+    try:
+        response = _call(where, 'GET', '/modelo3d/%s/%s' % (ident, what), (5, limit))
+    except Model3dError:
+        return b''
+    return response.content if response.status_code == 200 else b''
+
+
+def compile_scad(where, code, size=None, holes=None) -> tuple:
+    """Compila e mede um ``.scad`` na oficina da rig: ``(resposta, stl ou None, pré-visualização ou None)``."""
+    response = _call(where, 'POST', '/peca', (5, 420), json=dict(scad=code, medidas=size, furos=holes))
+    if response.status_code == 404:
+        raise Model3dError('Esta rig ainda não tem a oficina de peças (falta atualizar o porteiro). Entrega o .scad: abre-se no OpenSCAD e exporta-se o STL.')
+    if response.status_code != 200:
+        raise Model3dError(_message(response) or 'A rig recusou a peça (erro %d).' % response.status_code)
+    try:
+        answer = response.json()
+        ident, report = str(answer.get('id') or ''), str(answer['relatorio'])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Model3dError('A rig respondeu num formato que não conheço.') from None
+    if not answer.get('ok'):
+        return dict(ok=False, relatorio=report), None, None
+    if not re.fullmatch(r'[A-Za-z0-9_-]{8,64}', ident):
+        raise Model3dError('A rig respondeu num formato que não conheço.')
+    data = _fetch(where, ident, 'stl', 300)
+    if not 134 <= len(data) <= MAX_STL or len(data) != 84 + 50 * int.from_bytes(data[80:84], 'little'):
+        raise Model3dError('O ficheiro da peça não chegou inteiro.')
+    view = _fetch(where, ident, 'vista', 60)
+    return dict(ok=True, relatorio=report), MARK.ljust(80) + data[80:], view if view.startswith(b'\x89PNG\r\n\x1a\n') else None
+
+
+def built_path(source):
+    """O STL ao lado do .scad. Só se refaz um que tenha saído daqui; se lá estiver outro, fica quieto e usa-se outro nome."""
+    path = source.with_suffix('.stl')
+    if path.exists():
+        with path.open('rb') as handle:
+            if not handle.read(80).startswith(MARK):
+                return free_path(source.parent, source.stem + '-peca')
+    return path
+
+
 def summary(info) -> dict:
     """O que interessa de uma peça, com os avisos já escritos para o modelo os passar ao utilizador."""
     result = {}
