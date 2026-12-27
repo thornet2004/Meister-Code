@@ -12,6 +12,7 @@ function syncAgentControls() {
   el.agReview.checked = ag.final_review !== false;
   el.agPlan.checked = ag.plan_first !== false;
   el.agLook.checked = ag.look_first !== false;
+  el.agProve.checked = ag.prove !== false;
   el.agLearn.checked = ag.learn !== false;
   el.agShare.checked = ag.share_reports !== false;
   const risky = ag.enabled && (ag.scope === "computer" || ag.approval === "auto");
@@ -35,6 +36,7 @@ async function onAgentChange() {
     final_review: el.agReview.checked,
     plan_first: el.agPlan.checked,
     look_first: el.agLook.checked,
+    prove: el.agProve.checked,
     learn: el.agLearn.checked,
     share_reports: el.agShare.checked,
   });

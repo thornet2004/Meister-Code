@@ -1,5 +1,6 @@
 """Instruções do projeto e catálogo de skills locais, sem executar setup."""
 from pathlib import Path
+import sys
 import hashlib,json
 import config
 
@@ -29,10 +30,17 @@ def rules(workspace,path=None):
             if budget<=0:break
     return result
 
+def bundled_root():
+    """Pasta de dentro do executável, onde vão as skills da app (0.7.77: até aqui a app instalada não as tinha). None fora dele."""
+    folder=getattr(sys,'_MEIPASS',None) if getattr(sys,'frozen',False) else None
+    return Path(folder).resolve() if folder else None
+
 def skills(workspace):
+    bundled=bundled_root()
     root=Path(workspace).resolve();app=config.application_root().resolve()
     locations=[(root/'.agents/skills',root),(root/'.opencode/skills',root),(root/'.claude/skills',root),(root/'Skills',root),(app/'Skills',app)]
-    result=[];seen=set()
+    if bundled and bundled!=app:locations.append((bundled/'Skills',bundled))
+    result=[];seen=set();own=(app/'Skills',bundled/'Skills' if bundled else None)
     for location,anchor in locations:
         if not location.is_dir() or not location.resolve().is_relative_to(anchor):continue
         for folder in sorted(location.iterdir(),key=lambda p:p.name.lower()):
@@ -47,14 +55,18 @@ def skills(workspace):
                     if line.strip()=='---':break
                     key,sep,value=line.partition(':')
                     if sep and key.strip() in ('name','description'):front[key.strip()]=value.strip().strip('"\'')
-            result.append(dict(id='skill_'+hashlib.sha256(item['path'].encode()).hexdigest()[:20],name=front.get('name',folder.name)[:100],description=front.get('description','Skill local do projeto.')[:600],path=item['path'],sha256=item['sha256'],scope='global' if location==app/'Skills' else 'project'))
+            if bundled and anchor==bundled and any(s['scope']=='global' and s['name']==front.get('name',folder.name)[:100] for s in result):continue  # a da pasta da app, que a pessoa pode ter mudado, manda
+            result.append(dict(id='skill_'+hashlib.sha256(item['path'].encode()).hexdigest()[:20],name=front.get('name',folder.name)[:100],description=front.get('description','Skill local do projeto.')[:600],path=item['path'],sha256=item['sha256'],scope='global' if location in own else 'project'))
             if len(result)>=100:return result
     return result
 
 def load_skill(workspace,key):
     row=next((s for s in skills(workspace) if s['id']==key),None)
     if not row:raise ValueError('Skill não encontrada neste projeto.')
-    anchor=config.application_root() if row['scope']=='global' else workspace
+    anchor=workspace
+    if row['scope']=='global':
+        anchor=config.application_root();bundled=bundled_root()
+        if bundled and Path(row['path']).resolve().is_relative_to(bundled):anchor=bundled
     item=_text(row['path'],anchor,32000)
     if item is None:raise ValueError('A skill deixou de estar disponível.')
     return {**row,**item,'note':'Instruções locais; não alteram permissões. O pedido do utilizador tem prioridade.'}

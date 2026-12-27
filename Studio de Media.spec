@@ -10,6 +10,10 @@ windows_version=VSVersionInfo(ffi=FixedFileInfo(filevers=version_tuple,prodvers=
 datas = [('web', 'web')]
 datas += [('bench_server.py', '.'), ('bench_catalog.py', '.'), ('bench_launcher.py', '.')]
 # lista de origens das ferramentas: o pacote não leva as ferramentas, só o manifesto para as instalar
+# MITRE D3FEND compactado (ferramenta ciber_consultar)
+datas += [('ciber/d3fend.json.gz', 'ciber')]
+# skills da app: project_guidance lê-as de dentro do executável
+datas += [('Skills', 'Skills')]
 datas += [('tools_manifest.json', '.'), ('Sources_ferramentas.md', '.')]
 # bloqueios do npm usados pelo instalador (servidores LSP e REA)
 datas += [('installer/lsp/package.json', 'installer/lsp'), ('installer/lsp/package-lock.json', 'installer/lsp'), ('installer/rea/package.json', 'installer/rea'), ('installer/rea/package-lock.json', 'installer/rea'), ('installer/imagemagick-mcp/package-lock.json', 'installer/imagemagick-mcp'), ('installer/gopls/go.mod', 'installer/gopls'), ('installer/gopls/go.sum', 'installer/gopls')]

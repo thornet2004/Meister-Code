@@ -375,8 +375,9 @@ class RigBridgeTests(unittest.TestCase):
         # resultados são aparados depende do tamanho do prompt (nº de ferramentas oferecidas):
         # com o catálogo atual, o recurso apara os três para caber (antes da excel_analisar
         # eram dois). O que importa é: a 1.ª ida vai inteira, a seguir corta-se de uma vez.
-        self.assertEqual(seen[-2], [False, False, False], 'a 1.ª ida vai inteira; o servidor é que recusa')
-        corte = seen[-1]
+        # Desde a prova_definir (0.7.76) o recurso pode ir mais longe e deixar só um resultado, que o modelo volta a pedir.
+        self.assertIn([False, False, False], seen, 'a 1.ª ida vai inteira; o servidor é que recusa')
+        corte = seen[seen.index([False, False, False]) + 1]
         self.assertTrue(corte[0], 'na repetição corta-se para caber, a começar pelos mais antigos')
         self.assertEqual(corte, sorted(corte, reverse=True), 'os aparados são sempre os mais antigos (sem buracos)')
         self.assertIn('janela de contexto', steps)
@@ -616,7 +617,7 @@ class RigBridgeTests(unittest.TestCase):
         names = {x['function']['name'] for x in slim}
         self.assertTrue({'ler_ficheiro', 'escrever_ficheiro', 'executar_comando', 'aplicar_patch', 'ler_codigo', 'tarefas_definir', 'git_consultar'} <= names, 'o núcleo vai sempre')
         self.assertFalse(names & {'browser_abrir', 'rig_executar', 'sqlite_consultar', 'excel_analisar', 'agente_delegar', 'ferramenta_instalar'})
-        self.assertEqual(len(hidden), 9)
+        self.assertEqual(len(hidden), 10)   # 0.7.77: mais o grupo da cibersegurança
         self.assertLess(len(json.dumps(slim)), len(json.dumps(every)) * 0.6)
         self.assertIn('browser_abrir', {x['function']['name'] for x in t.slim_tools(every, 'procura na internet o preço')[0]}, 'o pedido fala disso: o grupo entra')
         self.assertIn('rig_executar', {x['function']['name'] for x in t.slim_tools(every, 'continua', {'rig_temp_listar'})[0]}, 'já usado nesta conversa: o grupo fica')

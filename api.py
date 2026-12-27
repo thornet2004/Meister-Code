@@ -62,10 +62,12 @@ from terminal import PowerShellSession
 from terminal_interactive import InteractiveShell
 from mcp_bridge import MCPManager
 from mcp_oauth import OAuthJobs
+import work_proof
 from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, _TOOLS, _AGENT_TOOLS
 from agent_runtime import PROFILES,READ_TOOLS,AgentTasks
 import project_validation
 import system_diagnostics
+import knowledge
 import work_reports
 from release_updates import Updates
 from app_version import VERSION
@@ -203,6 +205,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             candidates=list(LOCAL_TOOLS.values())
             if rig_on:candidates += list(RIG_TOOLS.values())  # só rig_temp_listar passa o filtro READ_TOOLS
             if agent_ctx.get('on'):candidates += [*_AGENT_TOOLS.values(),*CODING_TOOLS.values(),*AGENT_TOOLS.values()]
+            if agent_ctx.get('on') and knowledge.available(cfg,connect):candidates += [knowledge.definition(cfg)]
             return self._library_filter_tools(self._semantic_filter_tools(cfg, agent_ctx, [t for t in candidates if t['function']['name'] in READ_TOOLS]))
         tools = [_TOOLS[cap] for cap in ("image", "video", "audio") if _resolve_model(cfg, cap)[0] is not None]
         if agent_ctx["on"]:
@@ -212,7 +215,8 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             tools += list(BROWSER_TOOLS.values())
         if agent_ctx.get('on') and rig_on:tools += list(RIG_TOOLS.values())
         if agent_ctx.get('on') and work_reports.target(cfg):tools += list(MODEL3D_TOOLS.values())  # qualquer chave do porteiro, não só a do dono
-        if agent_ctx.get('on'):tools += list(CODING_TOOLS.values())
+        if agent_ctx.get('on') and knowledge.available(cfg,connect):tools += [knowledge.definition(cfg)]
+        if agent_ctx.get('on'):tools += [t for n,t in CODING_TOOLS.items() if n!=work_proof.TOOL or (agent_ctx.get('prove',True) and not agent_ctx.get('voice'))]
         if agent_ctx.get('on'):tools += list(AGENT_TOOLS.values())
         _meta, workspace = config.resolve_context(cfg)
         tools += self._mcp.tools(cfg.get("mcp_servers", []), str(workspace.resolve()), connect=connect)
@@ -379,7 +383,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
                 ag["confirm_dangerous"] = bool(data["confirm_dangerous"])
             if "final_review" in data:
                 ag["final_review"] = bool(data["final_review"])
-            for key in ("plan_first", "learn", "look_first", "share_reports"):
+            for key in ("plan_first", "learn", "look_first", "prove", "share_reports"):
                 if key in data:
                     ag[key] = bool(data[key])
             prefs["agent"] = ag
@@ -406,6 +410,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             ctx["final_review"] = ag.get("final_review", True)
             ctx["plan_first"] = ag.get("plan_first", True)
             ctx["look_first"] = ag.get("look_first", True)
+            ctx["prove"] = ag.get("prove", True)
             ctx["learn"] = ag.get("learn", True)
             ctx["share_reports"] = ag.get("share_reports", True)
             if "_project" in ctx:  # pedido da conversa: o âmbito também muda (a pasta-base acompanha-o)

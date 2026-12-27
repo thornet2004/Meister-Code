@@ -231,7 +231,7 @@ class ToolTests(unittest.TestCase):
         cfg = self.config.load_config()
         project = Path(self.tmp.name).resolve() / 'jogo'
         project.mkdir()
-        cfg['preferences']['agent'] = dict(enabled=True, scope='project', approval='auto')
+        cfg['preferences']['agent'] = dict(enabled=True, scope='project', approval='auto', prove=False)
         cfg['projects'] = [dict(id='p1', name='Jogo', path=str(project))]
         cfg['active_project_id'] = 'p1'
         self.config.save_config(cfg)

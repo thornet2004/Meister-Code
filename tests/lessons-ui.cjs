@@ -35,7 +35,7 @@ const assert=require('node:assert/strict');
     await page.uncheck('#ag-plan');
     await page.waitForFunction(()=>window.calls.length===2);
     const sent=await page.evaluate(()=>window.calls[1]);
-    assert.equal(sent.learn,true);assert.equal(sent.plan_first,false);assert.equal(sent.final_review,true);
+    assert.equal(sent.learn,true);assert.equal(sent.plan_first,false);assert.equal(sent.final_review,true);assert.equal(sent.prove,true);
     await page.click('#ag-lessons summary');
     await page.waitForFunction(()=>document.querySelectorAll('#ag-lessons-list li').length===2);
     assert.equal(await page.textContent('#ag-lessons-count'),'2');

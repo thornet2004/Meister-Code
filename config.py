@@ -248,6 +248,8 @@ def default_config() -> dict:
                 "plan_first": True,
                 # Depois de mexer numa página ou num jogo, o modelo é mandado (uma vez) correr e olhar antes de dar por feito.
                 "look_first": True,
+                # O modelo declara o que tem de ficar a funcionar e a app confere-o antes de o trabalho acabar (work_proof.py).
+                "prove": True,
                 # O modelo guarda lições do que falhou e recebe as que se parecem com o pedido.
                 "learn": True,
                 # Fichas curtas do que resultou ou falhou, partilhadas com quem usa a mesma rig (work_reports.py).
@@ -275,6 +277,7 @@ def normalize_agent(prefs: dict) -> dict:
         "final_review": bool(ag.get("final_review", base["final_review"])),
         "plan_first": bool(ag.get("plan_first", base["plan_first"])),
         "look_first": bool(ag.get("look_first", base["look_first"])),
+        "prove": bool(ag.get("prove", base["prove"])),
         "learn": bool(ag.get("learn", base["learn"])),
         "share_reports": bool(ag.get("share_reports", base["share_reports"])),
     }

@@ -924,7 +924,7 @@ FORCE_SUFFIX = ("\n\nOBRIGATÓRIO: não resolvas isto sozinho. PRIMEIRO delega a
                 "conclusões com agente_resultado, e SÓ DEPOIS implementas as correções com base no que os subagentes encontraram.")
 
 
-def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False, share=False, orquestrar=False, forcar=False):
+def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=True, learn=True, look=False, prove=False, share=False, orquestrar=False, forcar=False):
     import api
     import config
     home = Path(tempfile.mkdtemp(prefix="avaliar-"))
@@ -942,7 +942,7 @@ def run_task(name, spec, provider, model, minutes, review, adapter=None, plan=Tr
     memory["projects"] = [dict(id="avaliar", name="avaliar", path=str(work), created_at="")]
     memory["active_project_id"] = "avaliar"
     memory["output_dir"] = str(work)
-    memory["preferences"]["agent"].update(enabled=True, scope="project", approval="auto", confirm_dangerous=True, final_review=review, plan_first=plan, learn=learn, look_first=look, share_reports=share)
+    memory["preferences"]["agent"].update(enabled=True, scope="project", approval="auto", confirm_dangerous=True, final_review=review, plan_first=plan, learn=learn, look_first=look, prove=prove, share_reports=share)
     # orquestrar/forçar gasta chamadas a delegar e a esperar os subagentes: dá-se mais folga de chamadas nesses braços
     memory["preferences"]["execution_limits"] = dict(seconds=int(minutes * 60), tool_calls=150 if (orquestrar or forcar) else 80)
     prompt = spec["prompt"] + (FORCE_SUFFIX if forcar else ORCH_SUFFIX if orquestrar else "")

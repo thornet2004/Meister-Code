@@ -58,6 +58,7 @@ function cacheEls() {
   el.agPlan = $("#ag-plan");
   el.agLook = $("#ag-look");
   el.agLearn = $("#ag-learn");
+  el.agProve = $("#ag-prove");
   el.agShare = $("#ag-share");
   el.agReports = $("#ag-reports");
   el.agReportsList = $("#ag-reports-list");
@@ -122,6 +123,7 @@ function bindEvents() {
   el.agPlan.addEventListener("change", onAgentChange);
   el.agLook.addEventListener("change", onAgentChange);
   el.agLearn.addEventListener("change", onAgentChange);
+  el.agProve.addEventListener("change", onAgentChange);
   el.agShare.addEventListener("change", onAgentChange);
   el.agReports.addEventListener("toggle", () => { if (el.agReports.open) loadSentReports(); });
   $("#ag-failures").addEventListener("toggle", () => { if ($("#ag-failures").open) loadFailures(); });

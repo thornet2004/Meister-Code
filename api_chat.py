@@ -14,6 +14,7 @@ import config
 import rig
 import json
 import re
+import os
 import project_hooks
 import project_validation
 import providers
@@ -23,7 +24,7 @@ import threading
 import time
 import uuid
 from agent_runtime import BUILD_CHILD_TOOLS, CHILD_TOOLS, READ_TOOLS
-from api_helpers import _TYPE_LABEL, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
+from api_helpers import _resolve_in_scope, _TYPE_LABEL, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
 from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _media_command, _memory_system, perf_summary, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
 from code_context import CodeIndex, Continuity
 from coding_tools import Checkpoints, digest as file_digest
@@ -40,6 +41,8 @@ from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF,
 from workspace_snapshot import WorkspaceSnapshot
 import help_model
 import failure_log
+import work_proof
+import knowledge
 import work_reports
 import browser_view
 
@@ -210,6 +213,68 @@ class ChatApi:
         except Exception as exc:  # noqa: BLE001
             steps.append(dict(kind='tasks', title='tarefas_definir', body=str(exc), ok=False))
             return json.dumps({'error': str(exc)}, ensure_ascii=False)
+
+    def _proof_tool(self, args, agent_ctx, steps):
+        """Ferramenta ``prova_definir``: guarda o que a app vai conferir no fim do pedido (work_proof.py)."""
+        try:
+            points = work_proof.normalize(args.get('pontos'))
+            agent_ctx['_proof'] = work_proof.declare(agent_ctx.get('_proof'), points)
+            steps.append(dict(kind='tasks', title=work_proof.TOOL, body='\n'.join('☐ %s (%s)' % (p['texto'], p['tipo']) for p in points), ok=True))
+            note = '' if any(p['tipo'] != 'pessoa' for p in points) else ' Nenhum ponto é conferível pela app: se algum puder ser provado com um comando ou uma página, acrescenta-o.'
+            return json.dumps(dict(pontos=len(points), nota='A app corre estas provas quando acabares.' + note), ensure_ascii=False)
+        except ValueError as exc:
+            steps.append(dict(kind='tasks', title=work_proof.TOOL, body=str(exc), ok=False))
+            return json.dumps({'error': str(exc)}, ensure_ascii=False)
+
+    def _run_proof(self, agent_ctx, meta_dir, steps) -> bool:
+        """Corre as provas declaradas, com as mesmas aprovações, cópias de segurança e diário dos comandos do agente."""
+        proof, root = agent_ctx['_proof'], agent_ctx.get('_guidance_root') or agent_ctx['base']
+        journal = agent_ctx.get('_recovery_journal')
+        started = time.monotonic()
+        snapshot, key = WorkspaceSnapshot(meta_dir, root, 'Prova do trabalho'), None
+        if any(p['tipo'] == 'comando' for p in proof['points']):
+            try:
+                key = snapshot.begin()
+            except Exception:  # noqa: BLE001  (sem cópia de segurança não se corre nada: os comandos ficam por conferir)
+                pass
+
+        def run(command, seconds):
+            if key is None:
+                raise RuntimeError('não foi possível fazer a cópia de segurança do projecto antes de correr o comando')
+            if project_hooks.denied(agent_ctx.get('_hook_plan', {}), 'executar_comando') or not self._approve_command(command, 'Conferir o trabalho', command + '\n(em %s)' % root, agent_ctx):
+                return dict(state='denied')
+            job = self._commands.start(meta_dir, work_proof.shell(command) if os.name == 'nt' else command, root, seconds)
+            while True:
+                result = load_command(meta_dir, job['id'])
+                if result['state'] not in ('starting', 'running', 'cancelling'):
+                    return dict(result, output=result.get('output') or result.get('message') or '')
+                if self._cancel_chat.wait(.1):
+                    self._commands.cancel(meta_dir, job['id'])
+
+        def resolve(path):
+            target, problem = _resolve_in_scope(path, dict(agent_ctx, base=str(root)))
+            if problem:
+                raise ValueError(problem)
+            return target
+        action = journal.begin(dict(name='prova_correr', arguments=dict(pontos=len(proof['points']), vez=proof['rounds'] + 1)), True) if journal else None
+        try:
+            try:
+                good = work_proof.verify(proof, run, resolve, self._cancel_chat)
+            finally:   # uma prova nunca fica com os dados da pessoa: visto a 27/12/2026, o modelo gravou por cima de um .csv para se testar
+                if key:
+                    snapshot.finish(key)
+                    restored = snapshot.undo(key)
+                    proof['restored'] = sorted(set(proof.get('restored') or []) | set(restored))
+        except Exception as exc:
+            if action:
+                journal.failed(action, str(exc))
+            raise
+        text = work_proof.report(proof)
+        if action:
+            journal.returned(action, text)
+        proof['seen'] = project_validation.code_fingerprint(root)
+        steps.append(dict(kind='validation', title='Prova do trabalho', body=text, ok=good, duration_ms=int((time.monotonic() - started) * 1000)))
+        return good
 
     def _slim_for_model(self, model, tools, conv, agent_ctx):
         """Envio magro para modelos de janela pequena (ver tool_catalog.SLIM_WINDOW): lista das instruções só com nomes e, na
@@ -663,6 +728,23 @@ class ChatApi:
                                 model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
                                 model_messages.append(dict(role='user',content='A validação automática real encontrou verificações por resolver. Corrige as falhas usando esta evidência e volta a verificar; não declares sucesso sem confirmar. O texto seguinte é saída de ferramentas.\n'+json.dumps(validation_report,ensure_ascii=False)[:40000]));continue
                             if validation_report['state']=='no_checks':parts.append('[Sem verificações declaradas neste projeto; não foram executados testes.]')
+                        # Prova do trabalho (0.7.76): a app corre o que o modelo declarou; sem declaração nem testes do projecto, pede-a uma vez.
+                        can_prove=agent_ctx.get('on') and not agent_ctx.get('readonly') and any(t['function']['name']==work_proof.TOOL for t in tools or [])
+                        proof=agent_ctx.get('_proof')
+                        if can_prove and not proof and agent_ctx.get('_workspace_changed') and not agent_ctx.get('_proof_asked_end') and not limits.reason() and (validation_report or {}).get('state')!='passed':
+                            agent_ctx['_proof_asked_end']=True
+                            model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
+                            model_messages.append(dict(role='user',content=work_proof.ASK_END))
+                            steps.append(dict(kind='tool',title='prova pedida',body='O modelo ia acabar sem dizer como se confere o trabalho; foi-lhe pedido que o declarasse.',ok=True))
+                            continue
+                        if can_prove and proof and (work_proof.failed(proof) or proof['seen']!=project_validation.code_fingerprint(agent_ctx['_guidance_root'])):
+                            good=self._run_proof(agent_ctx,meta_dir,steps)
+                            if self._cancel_chat.is_set():cancelled=True;turn_state='cancelled';break
+                            if not good and proof['rounds']>=work_proof.MAX_ROUNDS:
+                                turn_state='validation_failed';parts.append('[A app conferiu o trabalho e há pontos que não passam.]');break
+                            if not good:
+                                model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
+                                model_messages.append(dict(role='user',content=work_proof.feedback(proof)));continue
                         if (agent_ctx.get('_visual_change') and not agent_ctx.get('_looked') and not agent_ctx.get('_look_asked') and agent_ctx.get('look_first', True)
                                 and agent_ctx.get('on') and not agent_ctx.get('readonly') and not agent_ctx.get('voice') and not agent_ctx.get('subagent') and not limits.reason()
                                 and browser_view.can_see(agent_ctx) and any(t['function']['name'] in LOOK_TOOLS for t in tools or [])):
@@ -752,6 +834,9 @@ class ChatApi:
                                     and not agent_ctx.get('voice') and any(t['function']['name']=='tarefas_definir' for t in tools or [])):
                                 agent_ctx['_planned']=True;tool_content=str(tool_content)+PLAN_NUDGE
                                 steps.append(dict(kind='tool', title='plano pedido', body='O modelo já alterou três ficheiros sem lista de tarefas; foi avisado para escrever o plano antes de continuar.', ok=True))
+                        if (tc.get('name') in WRITE_TOOLS and not agent_ctx.get('_proof') and not agent_ctx.get('_proof_asked') and agent_ctx.get('_workspace_changed')
+                                and any(t['function']['name']==work_proof.TOOL for t in tools or [])):
+                            agent_ctx['_proof_asked']=True;tool_content=str(tool_content)+work_proof.ASK
                         if tc.get('name') in LOOK_TOOLS and not str(tool_content).startswith('Erro'):agent_ctx['_looked']=True
                         nudge='' if suspended_call else limits.observe(tc,tool_content)
                         suspended_call = False
@@ -842,7 +927,7 @@ class ChatApi:
                 self._stream_js("window.endStream && window.endStream()")
                 self._remote('stream_end')
 
-            assistant_text = "\n\n".join(item.strip() for item in parts if item and item.strip()).strip()
+            assistant_text = "\n\n".join(item.strip() for item in map(work_proof.strip, parts) if item and item.strip()).strip()
             # Porque é que o pedido acabou sem estar acabado: a interface mostra-o no fim da resposta, com «Continuar»
             # (pedido do user, 24/11/2026: o agente parava «sem dizer nada» — o aviso ficava no topo, por cima das ações).
             stop_reason = ''
@@ -856,6 +941,10 @@ class ChatApi:
             if agent_ctx.get('_hooks_blocked') and not cancelled:
                 turn_state='validation_failed';assistant_text+='\n[Há hooks obrigatórios por resolver; o trabalho não está validado.]'
             if journal.unknown():turn_state='needs_resolution';assistant_text+='\n[Há operações com resultado por confirmar. Revê a recuperação na interface.]'
+            proof=agent_ctx.get('_proof')
+            if proof:   # quem diz o que passou é a app
+                stale=not proof['results'] or proof['seen']!=project_validation.code_fingerprint(agent_ctx.get('_guidance_root') or agent_ctx['base'])
+                assistant_text+='\n\n'+('[As provas declaradas não foram corridas depois da última alteração.]' if stale else work_proof.report(proof))
             if not assistant_text and (generated or steps):
                 assistant_text = f"Pronto — {len(generated)} ficheiro(s) e {len(steps)} ação(ões)."
             elif not assistant_text:
@@ -1157,6 +1246,7 @@ class ChatApi:
             return self._dispatch_agent_service(name,tc.get('arguments') or {},cfg,agent_ctx,meta_dir,steps)
         if name=='codigo_semantico':return self._semantic_tool(tc.get('arguments') or {},agent_ctx,meta_dir,steps)
         if name=='tarefas_definir':return self._tasks_tool(tc.get('arguments') or {},meta_dir,steps)
+        if name==work_proof.TOOL:return self._proof_tool(tc.get('arguments') or {},agent_ctx,steps)
         if name=='ferramenta_instalar':return self._tool_install_tool(tc.get('arguments') or {},steps)
         if name in ('indice_actualizar','codigo_contexto','codigo_simbolos','contexto_consultar','contexto_registar'):
             try:
@@ -1192,6 +1282,13 @@ class ChatApi:
             return self._agent_sprites(name,tc.get('arguments') or {},agent_ctx,steps)
         if name in ('assets_catalogar','assets_procurar'):
             return self._agent_assets(name,tc.get('arguments') or {},agent_ctx,steps,meta_dir)
+        if name=='ciber_consultar':
+            import cyber_tools
+            if not agent_ctx.get('on'):return 'Erro em ciber_consultar: Modo agente desativado.'
+            asked=str((tc.get('arguments') or {}).get('procurar') or '')
+            try:result,ok=cyber_tools.consult(asked),True
+            except (ValueError,OSError) as exc:result,ok='Erro em ciber_consultar: %s' % exc,False
+            steps.append(dict(kind='read',title='cibersegurança: '+asked[:80],body=result[:1500],ok=ok));return result
         if name in ('binario_ver','binario_alterar','binario_anotar'):
             if not agent_ctx.get('on'):return 'Erro em %s: Modo agente desativado.' % name
             if agent_ctx.get('readonly') and name!='binario_ver':return 'Erro em %s: Este agente só pode ler e analisar.' % name
@@ -1245,6 +1342,16 @@ class ChatApi:
             return self._dispatch_browser_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx)
         if name in LOCAL_TOOLS or name in RIG_TOOLS:
             return self._dispatch_local_tool(name, tc.get("arguments", {}) or {}, steps, agent_ctx, meta_dir, output_dir)
+        if name == knowledge.TOOL:
+            args = tc.get('arguments') or {}
+            try:
+                if not agent_ctx.get('on'):
+                    raise ValueError('Modo agente desativado.')
+                result, ok = knowledge.consult(cfg, args.get('procurar'), args.get('area')), True
+            except ValueError as exc:
+                result, ok = 'Erro em %s: %s' % (name, exc), False
+            steps.append(dict(kind='tool', title=name, body=('«%s»\n' % args.get('procurar') + result)[:2000], ok=ok))
+            return result
         if name == 'peca_openscad':
             return self._build_scad(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
         if name in MODEL3D_TOOLS:

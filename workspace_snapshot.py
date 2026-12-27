@@ -1,7 +1,7 @@
 """Checkpoints de alterações externas no workspace, com cobertura explícita."""
 from pathlib import Path
 import threading
-from coding_tools import Checkpoints,files,read,_LOCK
+from coding_tools import Checkpoints,atomic,files,read,_LOCK
 from coding_tools import owner_alive
 
 _ACTIVE=set();_GUARD=threading.RLock()
@@ -55,6 +55,16 @@ class WorkspaceSnapshot:
                 return dict(id=key,file_count=len(entries),skipped=sorted(ignored),coverage=cp['coverage'])
         finally:
             with _GUARD:_ACTIVE.discard(self.token)
+
+    def undo(self,key):
+        """Repõe os ficheiros que já existiam e que mudaram ou desapareceram entre begin e finish. Os criados ficam. Devolve os nomes repostos."""
+        names=[]
+        for f in self.store.load(key)['files']:
+            path=Path(f['path'])
+            if f['before'] is None:continue
+            if self.store._blob(key,read(path))!=f['after']:continue   # já mudou outra vez: não se passa por cima
+            path.parent.mkdir(parents=True,exist_ok=True);atomic(path,self.store._bytes(key,f['before']));names.append(path.relative_to(self.root).as_posix())
+        return names
 
 
 SIDE_EFFECT_NOTICE=('\n\nATENÇÃO — ficheiros que já existiam e que mudaram por efeito dos comandos que correste neste pedido, sem os teres editado com as '
