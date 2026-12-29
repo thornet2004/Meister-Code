@@ -463,7 +463,24 @@ class SystemApi:
             root = installer.root
             probe = next(folder for folder in (root, *root.parents) if folder.exists())
             return _ok(tools=tool_installer.state(root, installer.manifest), groups=installer.manifest.get('groups', {}), job=installer.status(),
-                       root=str(root), free_bytes=shutil.disk_usage(probe).free, reviewed=installer.manifest.get('reviewed', ''), extra_errors=installer.manifest.get('extra_errors', []))
+                       root=str(root), free_bytes=shutil.disk_usage(probe).free, reviewed=installer.manifest.get('reviewed', ''), extra_errors=installer.manifest.get('extra_errors', []),
+                       github_token_set=bool(tool_installer.github_token()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def set_github_token(self, token) -> dict:
+        """Guarda (ou limpa, com vazio) o token do GitHub usado para instalar as ferramentas privadas.
+        Fica no config.json, junto às chaves; nunca é devolvido ao frontend nem registado."""
+        try:
+            if not isinstance(token, str):
+                return _err('Token inválido.')
+            token = token.strip()
+            if len(token) > 500 or any(ord(c) < 33 or ord(c) > 126 for c in token):
+                return _err('Token inválido: use o token do GitHub, sem espaços.')
+            cfg = config.load_config()
+            cfg['github_token'] = token
+            config.save_config(cfg)
+            return _ok(github_token_set=bool(token))
         except Exception as exc:
             return _err(str(exc))
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -47,9 +48,15 @@ EXTRA_HOSTS = ('github.com', 'codeload.github.com')
 EXTRA_REQUIRES = {'Core7Zip'}
 MAX_EXTRA = 200
 MAX_DESCRIPTION = 400
+# lista privada do dono, ao lado do manifesto da app: ferramentas de repositórios PRIVADOS do GitHub.
+# NÃO vai para a cópia pública (publicar.py exclui-a). Precisa de um token do dono (config.json ou MEISTER_GITHUB_TOKEN).
+PRIVATE_NAME = 'tools_manifest_privado.json'
+PRIVATE_GROUP = 'P'
+PRIVATE_TITLE = 'Privadas do dono: descarregadas de repositórios privados do GitHub (precisam do token nas Definições), com commit fixo'
+GITHUB_API = 'https://api.github.com'
 # o que liga uma ferramenta instalada à app (a app só descobre pastas com ferramenta.json); vem com a app, não é descarregado
 SUPPORT_FILES = ('ferramenta.json', 'configuracao.json', 'adapter.json', 'LEIA-ME.md')
-ACTIONS = ('extract', 'copy', 'source', 'run')
+ACTIONS = ('extract', 'copy', 'source', 'source-privado', 'run')
 FORMATS = ('zip', 'tar', '7zip', 'zst')
 RUN_KINDS = ('sevenzip-setup', 'npm-ci', 'npm-run', 'pip-wheels', 'pip-source', 'msi-extract', 'setup-exe', 'copy-file', 'go-build')
 CHUNK = 1024 * 1024
@@ -90,9 +97,42 @@ def copy_support(tool: dict, folder: Path) -> list:
     return copied
 
 
+def github_token() -> str:
+    """Token do GitHub do dono, para os repositórios privados. Primeiro a variável de ambiente,
+    senão o ``config.json`` (junto às chaves de API). Nunca é registado nem mostrado."""
+    token = (os.environ.get('MEISTER_GITHUB_TOKEN') or '').strip()
+    if token:
+        return token
+    try:
+        import config
+        return (config.load_config().get('github_token') or '').strip()
+    except Exception:  # noqa: BLE001  (a app pode não estar disponível em ensaios/CLI)
+        return ''
+
+
+def load_private(app_only=True):
+    """Entradas da lista privada do dono (``tools_manifest_privado.json`` ao lado do manifesto da app).
+    Devolve [] se o ficheiro não existe ou está estragado — nunca parte o manifesto da app."""
+    path = app_dir() / PRIVATE_NAME
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    rows = data.get('tools') if isinstance(data, dict) and data.get('version') == 1 else None
+    return rows if isinstance(rows, list) else []
+
+
 def load_manifest(path=None) -> dict:
+    default = path is None
     path = Path(path) if path else app_dir() / MANIFEST_NAME
     manifest = json.loads(path.read_text(encoding='utf-8'))
+    if default:
+        privadas = load_private()
+        if privadas:
+            manifest['tools'] = list(manifest.get('tools', [])) + privadas
+            manifest['groups'] = {**manifest.get('groups', {}), PRIVATE_GROUP: PRIVATE_TITLE}
     validate(manifest)
     return manifest
 
@@ -153,6 +193,21 @@ def validate(manifest: dict) -> None:
                 for field in ('dir', 'from', 'to', 'lock_from', 'installer', 'archive', 'path', 'inner'):
                     if field in step and not _safe_relative(step[field]):
                         raise InstallError('Caminho inválido em "%s": %s' % (field, where))
+                continue
+            if action == 'source-privado':
+                # repositório PRIVADO do GitHub, descarregado pela API com o token do dono; o endereço é montado
+                # a partir de repository+ref (não vem no manifesto) e a integridade vem do commit fixo (que é imutável).
+                if not re.match(r'^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$', step.get('repository', '')):
+                    raise InstallError('Repositório privado inválido (dono/nome): ' + where)
+                ref = step.get('ref', '')
+                if len(ref) != 40 or any(c not in '0123456789abcdef' for c in ref):
+                    raise InstallError('Um passo privado precisa de um commit fixo (40 hex): ' + where)
+                if not _safe_relative(step.get('file', ''), single=True) or not _safe_relative(step.get('to', '')):
+                    raise InstallError('Caminho inválido em "file" ou "to": ' + where)
+                if 'check' in step and not _safe_relative(step['check']):
+                    raise InstallError('Caminho inválido em "check": ' + where)
+                if step.get('format', 'tar') not in FORMATS:
+                    raise InstallError('Formato desconhecido: ' + where)
                 continue
             if urlsplit(step.get('url', '')).scheme != 'https':
                 raise InstallError('Endereço sem HTTPS: ' + where)
@@ -248,10 +303,12 @@ def save_extra_tool(root, tool: dict, base: dict) -> None:
     _replace(temporary, path)
 
 
-def _open_url(url, timeout=(30, 60)):
+def _open_url(url, timeout=(30, 60), headers=None):
     """Abre o endereço em modo de leitura por blocos. Substituído nos testes."""
     import requests
-    response = requests.get(url, stream=True, timeout=timeout, headers={'User-Agent': 'MeisterCode-tool-installer'})
+    todos = {'User-Agent': 'MeisterCode-tool-installer'}
+    todos.update(headers or {})
+    response = requests.get(url, stream=True, timeout=timeout, headers=todos)
     response.raise_for_status()
     if urlsplit(response.url).scheme != 'https':
         response.close()
@@ -266,7 +323,11 @@ def tool_folder(root: Path, tool: dict) -> Path:
 
 def step_id(tool: dict, index: int) -> str:
     step = tool['steps'][index]
-    return step['sha256'] if step['action'] != 'run' else 'run:%d:%s' % (index, step['kind'])
+    if step['action'] == 'run':
+        return 'run:%d:%s' % (index, step['kind'])
+    if step['action'] == 'source-privado':
+        return 'privado:%s@%s' % (step['repository'], step['ref'])  # o commit é a identidade (imutável)
+    return step['sha256']
 
 
 def _read_json(path: Path):
@@ -648,7 +709,7 @@ class Installer:
                 _remove(archive)
 
     def _extract(self, archive: Path, new: Path, step: dict, staging: Path):
-        kind = step.get('format', 'zip') if step['action'] == 'extract' else 'zip'
+        kind = step.get('format', 'zip') if step['action'] in ('extract', 'source-privado') else 'zip'
         strip = int(step.get('strip', 0))
         base = new.resolve()
         if kind == 'zip':
@@ -711,6 +772,8 @@ class Installer:
                 bundle.extract(member, base, filter='data')
 
     def _download(self, tool, folder: Path, step: dict) -> Path:
+        if step['action'] == 'source-privado':
+            return self._download_private(tool, folder, step)
         destination = folder / 'downloads' / step['file']
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.is_file():
@@ -752,6 +815,46 @@ class Installer:
                     destination.parent.rmdir()  # não deixar uma pasta downloads/ vazia
                 except OSError:
                     pass
+
+    def _download_private(self, tool, folder: Path, step: dict) -> Path:
+        """Descarrega o arquivo de um repositório PRIVADO do GitHub, pela API, com o token do dono.
+        A integridade vem do commit fixo (imutável); o token nunca é registado."""
+        token = github_token()
+        if not token:
+            raise InstallError('Falta o token do GitHub para descarregar «%s». Põe um token (só de leitura) '
+                               'nas Definições da app ou na variável MEISTER_GITHUB_TOKEN.' % tool['name'])
+        url = '%s/repos/%s/tarball/%s' % (GITHUB_API, step['repository'], step['ref'])
+        headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
+        destination = folder / 'downloads' / step['file']
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        partial = destination.with_name(destination.name + '.parte-%d' % os.getpid())
+        limit = max(step.get('bytes', 0) * 2, 256 * 1024 * 1024)
+        received = 0
+        base = self.status()['done_bytes']
+        try:
+            response = _open_url(url, headers=headers)
+            try:
+                with partial.open('wb') as handle:
+                    for chunk in response.iter_content(CHUNK):
+                        if self.stop.is_set():
+                            raise Cancelled()
+                        received += len(chunk)
+                        if received > limit:
+                            raise InstallError('O ficheiro é muito maior do que o esperado; descarga interrompida: ' + step['file'])
+                        handle.write(chunk)
+                        self._update(done_bytes=base + received, message='%s: a descarregar (%d MB)…' % (tool['name'], received // 1048576))
+            finally:
+                response.close()
+            _replace(partial, destination)
+            return destination
+        except InstallError:
+            raise
+        except Exception as exc:  # noqa: BLE001  (rede, disco, 401/403/404)
+            detail = str(exc)[:300].replace(token, '[token]')
+            raise InstallError('Falha ao descarregar «%s» do repositório privado %s (confirma o token e o acesso): %s'
+                               % (tool['name'], step['repository'], detail)) from None
+        finally:
+            _remove(partial)
 
     # ------------------------------------------------------------------ passos que executam programas
     def _command(self, command, cwd: Path, timeout: int, failure: str, env=None):
@@ -925,7 +1028,9 @@ def sources_markdown(manifest: dict) -> str:
     def mb(value):
         return '%d MB' % round(value / 1048576) if value >= 1048576 else '< 1 MB' if value else '—'
 
-    tools = manifest['tools']
+    # o documento de fontes é PÚBLICO: nunca lista as ferramentas privadas do dono (grupo P)
+    tools = [t for t in manifest['tools'] if t.get('group') != PRIVATE_GROUP]
+    grupos = {k: v for k, v in manifest.get('groups', {}).items() if k != PRIVATE_GROUP}
     automatic = sum(bool(t.get('automatic')) for t in tools)
     lines = ['# Fontes das ferramentas do MeisterCode', '',
              '**Ficheiro gerado** a partir de `tools_manifest.json` (`python tool_installer.py fontes`). Não editar à mão: corrige-se o manifesto e gera-se de novo.', '',
@@ -935,11 +1040,11 @@ def sources_markdown(manifest: dict) -> str:
              '- **%d instalam-se sozinhas** pelo instalador da app; %d têm o motivo indicado («Por fazer»).' % (automatic, len(tools) - automatic),
              '- Todas têm o repositório ou a origem indicados. Nem todos os downloads vêm do GitHub: cada endereço está escrito por extenso.', '',
              '| Grupo | O que é | Entradas | Instaladas ocupam |', '|---|---|---|---|']
-    for letter, title in manifest.get('groups', {}).items():
+    for letter, title in grupos.items():
         rows = [t for t in tools if t['group'] == letter]
         lines.append('| %s | %s | %d | %d MB |' % (letter, title, len(rows), sum(t.get('installed_mb', 0) for t in rows)))
     lines.append('')
-    for letter, title in manifest.get('groups', {}).items():
+    for letter, title in grupos.items():
         lines += ['## Grupo %s — %s' % (letter, title), '']
         for tool in (t for t in tools if t['group'] == letter):
             lines += ['### ' + tool['name'], '']

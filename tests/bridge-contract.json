@@ -852,6 +852,12 @@
    "approval"
   ]
  },
+ "set_github_token": {
+  "defaults": [],
+  "params": [
+   "token"
+  ]
+ },
  "set_model": {
   "defaults": [],
   "params": [

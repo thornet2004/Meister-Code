@@ -289,7 +289,8 @@ class AgentToolTests(unittest.TestCase):
 
     def test_listing_gives_every_tool_with_its_description(self):
         result, steps = self.call(acao='listar')
-        self.assertEqual(len(result['ferramentas']), 55)
+        privadas = tool_installer.load_private()  # 0 na cópia pública, as do dono no repo de trabalho
+        self.assertEqual(len(result['ferramentas']), 55 + len(privadas))  # 55 públicas + as privadas
         self.assertTrue(all(len(row['descricao']) >= 30 for row in result['ferramentas']))
         ghidra = next(row for row in result['ferramentas'] if row['chave'] == 'Ghidra')
         self.assertEqual((ghidra['estado'], ghidra['pasta']), ('por instalar', str(self.tools / 'Ghidra')))
@@ -299,6 +300,21 @@ class AgentToolTests(unittest.TestCase):
         bad, steps = self.call(acao='apagar')
         self.assertIn('error', bad)
         self.assertFalse(steps[0]['ok'])
+
+    def test_github_token_saved_and_reported_but_never_returned(self):
+        import config
+        listing = self.app.get_tool_updates()
+        self.assertTrue(listing['ok'])
+        self.assertFalse(listing['github_token_set'])  # começa sem token
+        out = self.app.set_github_token('  ghp_exemplo123  ')
+        self.assertTrue(out['ok'] and out['github_token_set'])
+        self.assertEqual(config.load_config().get('github_token'), 'ghp_exemplo123')  # gravado e sem espaços
+        self.assertNotIn('ghp_exemplo123', json.dumps(out))  # o token nunca volta ao frontend
+        self.assertTrue(self.app.get_tool_updates()['github_token_set'])
+        cleared = self.app.set_github_token('')  # vazio limpa o token
+        self.assertTrue(cleared['ok'] and not cleared['github_token_set'])
+        self.assertFalse(self.app.get_tool_updates()['github_token_set'])
+        self.assertIn('error', self.app.set_github_token('tem espaço'))  # inválido
 
     def test_consulting_changes_nothing(self):
         result, _steps = self.call(acao='consultar', url='https://github.com/acme/Widget-Tool')
@@ -342,7 +358,7 @@ class AgentToolTests(unittest.TestCase):
         row = next(item for item in listing['tools'] if item['key'] == 'WidgetTool')
         self.assertEqual((row['status'], row['group'], row['extra'], row['description']), ('installed', 'U', True, 'Mostra widgets. Serve para ensaiar a instalação.'))
         self.assertIn('U', listing['groups'])
-        self.assertEqual(len(listing['tools']), 56)  # 55 do manifesto + 1 extra (WidgetTool)
+        self.assertEqual(len(listing['tools']), 55 + len(tool_installer.load_private()) + 1)  # 55 do manifesto + as privadas do dono + 1 extra (WidgetTool)
         # pedir outra vez o mesmo repositório não duplica: aponta para a chave
         with self.approve():
             again, _steps = self.call(acao='instalar', url='https://github.com/acme/Widget-Tool.git')

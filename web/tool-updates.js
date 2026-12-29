@@ -23,6 +23,33 @@
     return result;
   }
 
+  // Campo para o token do GitHub (ferramentas privadas do grupo P). O token guarda-se no config.json
+  // pela ponte; nunca é devolvido ao frontend — aqui só se sabe se está ou não definido.
+  function tokenField() {
+    const wrap = node('div', '', 'tool-token');
+    wrap.append(node('p', data.github_token_set
+      ? 'Token do GitHub: definido. Escreve um novo e guarda para o substituir.'
+      : 'Precisa do teu token do GitHub (só de leitura, com acesso a este repositório privado) para descarregar.', 'hint'));
+    const row = node('div', '', 'tool-token-row');
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.placeholder = data.github_token_set ? '•••••••• (definido) — novo token para substituir' : 'cola aqui o token do GitHub';
+    const save = node('button', 'Guardar token', 'tool-token-save');
+    save.onclick = guard(async () => {
+      const value = input.value.trim();
+      if (!value) { showError('Escreve o token antes de guardar.'); return; }
+      await checked('set_github_token', value);
+      input.value = '';
+      setStatusMessage('Token do GitHub guardado.');
+      await refresh();
+    });
+    row.append(input, save);
+    wrap.append(row);
+    return wrap;
+  }
+
   function render() {
     const tools = data.tools || [];
     const results = Object.fromEntries((data.job.results || []).map((row) => [row.key, row]));
@@ -52,6 +79,7 @@
         if (tool.integrated === false) card.append(node('p', 'Só é descarregada: a app ainda não a usa.', 'hint'));
         if (tool.license) card.append(node('p', 'Licença: ' + tool.license, 'hint'));
         if (tool.note) card.append(node('p', tool.note, 'hint'));
+        if (tool.group === 'P') card.append(tokenField());
         const result = results[tool.key];
         if (result) card.append(node('p', (RESULT[result.status] || result.status) + ' — ' + result.message, 'notice ' + (result.status === 'failed' ? 'warn' : 'tool-update-result')));
         if (data.job.current === tool.key) card.classList.add('current');

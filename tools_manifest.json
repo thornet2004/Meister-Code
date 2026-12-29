@@ -3541,18 +3541,18 @@
    ],
    "steps": [
     {
-     "what": "código-fonte (commit 60bb1cfa, 2026-11-24)",
-     "url": "https://codeload.github.com/thornet2004/kit-assets/zip/60bb1cfaceade0ce8b83328917a747d6c69924b8",
-     "sha256": "1b324fc67170519e6e73baed27d16d4023de17a240b0128f8b9a527e3848a1ff",
-     "bytes": 16434,
+     "what": "código-fonte (commit 17cee056, 2026-12-29)",
+     "url": "https://codeload.github.com/thornet2004/kit-assets/zip/17cee0569f0704b965e6033f53cad9c3b7b25e75",
+     "sha256": "e59fdc31de3f70fe8f19f9ad1f368e9c66956a032242a761ff7b004cc0a661d2",
+     "bytes": 17473,
      "publisher_digest": false,
      "action": "source",
-     "file": "60bb1cfaceade0ce8b83328917a747d6c69924b8.zip",
+     "file": "17cee0569f0704b965e6033f53cad9c3b7b25e75.zip",
      "to": "source",
      "strip": 1,
      "check": "source/extrair.py",
      "repository": "thornet2004/kit-assets",
-     "commit": "60bb1cfaceade0ce8b83328917a747d6c69924b8"
+     "commit": "17cee0569f0704b965e6033f53cad9c3b7b25e75"
     },
     {
      "action": "copy",

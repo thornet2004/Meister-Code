@@ -612,12 +612,15 @@ class BridgeTests(unittest.TestCase):
         listing = self.app.get_tool_updates()
         self.assertTrue(listing['ok'], listing)
         self.assertEqual(self.requests, [], 'listar não contacta a rede')
-        self.assertEqual(len(listing["tools"]), 55)
+        privadas = tool_installer.load_private()  # 0 na cópia pública, as do dono no repo de trabalho
+        self.assertEqual(len(listing["tools"]), 55 + len(privadas))  # 55 do manifesto público + as privadas
         self.assertEqual(listing['root'], str(self.root / 'app' / 'Ferramentas'))
         self.assertEqual(listing['job']['state'], 'idle')
         self.assertGreater(listing['free_bytes'], 0)
         self.assertFalse((self.root / 'app' / 'Ferramentas').exists(), 'listar não cria pastas')
         rows = {row['key']: row for row in listing['tools']}
+        for priv in privadas:
+            self.assertEqual(rows[priv['key']]['group'], 'P')  # as ferramentas privadas do dono vêm no grupo P
         self.assertEqual((rows['RTL433']['status'], rows['CorePython']['status'], rows['Hunyuan3D2']['status']), ('missing', 'missing', 'pending'))
         self.assertIs(rows['KicadHappy']['integrated'], False)
         self.assertEqual(rows['GIMP']['runs'], ['copy-file', 'setup-exe'])
@@ -653,7 +656,8 @@ class RealManifestTests(unittest.TestCase):
 
     def test_shipped_manifest_is_valid_and_complete(self):
         manifest = load_manifest()
-        tools = {item['key']: item for item in manifest['tools']}
+        # o grupo P (privadas do dono, descarregadas de repositórios privados) tem outras regras; valida-se à parte
+        tools = {item['key']: item for item in manifest['tools'] if item['group'] != 'P'}
         self.assertEqual(len(tools), 55)
         self.assertEqual([key for key, item in tools.items() if item['group'] == 'N'], ['Core7Zip', 'CoreNode', 'CorePython', 'CorePackages', 'CoreLSP'])
         for key, item in tools.items():
@@ -703,7 +707,7 @@ class RealManifestTests(unittest.TestCase):
         for name in tool_installer.SUPPORT_FILES:
             self.assertIn(repr(name), spec, name)
         for item in load_manifest()['tools']:
-            if item.get('integrated', True) and item['group'] != 'N' and not item.get('direct') and (base / 'Ferramentas').is_dir():
+            if item.get('integrated', True) and item['group'] not in ('N', 'P') and not item.get('direct') and (base / 'Ferramentas').is_dir():
                 self.assertIsNotNone(tool_installer.support_dir(item['key']), item['key'] + ': sem ferramenta.json a app não a descobre depois de instalada')
 
     def test_tracked_tool_manifests_have_no_paths_of_this_computer(self):
@@ -717,6 +721,9 @@ class RealManifestTests(unittest.TestCase):
         manifest = load_manifest()
         text = sources_markdown(manifest)
         for item in manifest['tools']:
+            if item['group'] == 'P':
+                self.assertNotIn(item['key'], text)  # as privadas do dono nunca vão para o documento público
+                continue
             self.assertIn('<%s>' % item['repo'], text)
             for step in item['steps']:
                 if step['action'] != 'run' and not step.get('transient'):

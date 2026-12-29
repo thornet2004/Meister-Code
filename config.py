@@ -196,6 +196,9 @@ def default_output_dir() -> str:
 def default_config() -> dict:
     return {
         "providers": [],
+        # Token do GitHub (só de leitura) para instalar ferramentas de repositórios privados do dono.
+        # Fica aqui, junto às chaves de API; nunca vai para o frontend, os registos nem o git.
+        "github_token": "",
         "mcp_servers": [],
         "mcp_preset_settings": {},
         "folder_tools": {},

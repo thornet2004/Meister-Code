@@ -724,8 +724,8 @@ Scripts do utilizador para gravar o tráfego de uma página num ficheiro HAR e e
 - Instalação pela app: **automática**
 - Integração na app: **nenhuma ainda** — o instalador só descarrega e confere; o agente ainda não a usa.
 - Depende de: CorePackages
-- Download — código-fonte (commit 60bb1cfa, 2026-11-24) (< 1 MB): <https://codeload.github.com/thornet2004/kit-assets/zip/60bb1cfaceade0ce8b83328917a747d6c69924b8>  
-  SHA-256 `1b324fc67170519e6e73baed27d16d4023de17a240b0128f8b9a527e3848a1ff` (do ficheiro descarregado; sem confirmação do editor)
+- Download — código-fonte (commit 17cee056, 2026-12-29) (< 1 MB): <https://codeload.github.com/thornet2004/kit-assets/zip/17cee0569f0704b965e6033f53cad9c3b7b25e75>  
+  SHA-256 `e59fdc31de3f70fe8f19f9ad1f368e9c66956a032242a761ff7b004cc0a661d2` (do ficheiro descarregado; sem confirmação do editor)
 - Passo local — instalar o Playwright no ambiente partilhado (`pip-wheels`)
 - Download — playwright 1.64.1 (37 MB): <https://files.pythonhosted.org/packages/96/0a/64db6851aa1852a4f76be28eea71d4e2bf9f3ce493ee2e66939426729046/playwright-1.64.1-py3-none-win_amd64.whl>  
   SHA-256 `5e240a79464434c9260957b9ef59a5808e02e96e3fcabdc717fd7485260b9730`
