@@ -588,6 +588,7 @@ select { cursor: pointer; }
 .tools-filters label input { width:auto; }
 .tools-inventory { display:grid; gap:12px; }
 .tools-card-head { display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:space-between; }
+.tool-upstream .btn { margin-left:8px; }
 .tools-ready { color:var(--accent, #a6dfbd); }
 .tools-pending { color:#e7bd75; }
 .tools-inventory code { display:block; overflow-wrap:anywhere; font-size:11px; margin-bottom:10px; }

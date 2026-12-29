@@ -9,6 +9,9 @@
   const selected = new Set();
   let data = { tools: [], groups: {}, job: { state: 'idle', results: [] }, root: '', free_bytes: 0 };
   let timer = null;
+  let upstream = {};       // o que o GitHub disse de cada ferramenta (só depois de «Procurar atualizações»)
+  let upstreamNote = '';
+  let checking = false;
   const LABELS = { installed: 'Instalada', missing: 'Por instalar', partial: 'Incompleta', outdated: 'Atualização disponível', pending: 'Não automática' };
   const RESULT = { installed: 'instalada agora', already: 'já estava instalada', failed: 'falhou', cancelled: 'cancelada', pending: 'não automática' };
 
@@ -73,7 +76,8 @@
         head.append(title, node('span', LABELS[tool.status] || tool.status, 'badge ' + (tool.status === 'installed' ? 'tools-ready' : 'tools-pending')));
         card.append(head);
         if (tool.description) card.append(node('p', tool.description, 'tool-update-description'));
-        if (tool.status === 'outdated') card.append(node('p', 'Já tens esta ferramenta, mas o catálogo tem uma versão mais recente. Instalar atualiza-a.', 'hint'));
+        if (tool.status === 'outdated') card.append(node('p', 'Já tens esta ferramenta, mas há uma versão mais recente. Instalar atualiza-a.', 'hint'));
+        upstreamLine(card, tool);
         if (tool.status !== 'installed' && tool.automatic) card.append(node('p', 'Download: ' + megabytes(tool.download_bytes) + (tool.installed_mb ? ' · instalada ocupa cerca de ' + tool.installed_mb + ' MB' : ''), 'hint'));
         if (!tool.automatic && tool.pending) card.append(node('p', 'Ainda não se instala sozinha: ' + tool.pending + '.', 'hint'));
         if (tool.requires && tool.requires.length) card.append(node('p', 'Depende de: ' + tool.requires.join(', '), 'hint'));
@@ -90,6 +94,67 @@
     summary();
   }
 
+  // Linha «no GitHub»: versão nova encontrada, preparar a atualização ou voltar à versão do catálogo.
+  function upstreamLine(card, tool) {
+    const busy = running();
+    if (tool.updated_to) {
+      const row = node('p', 'Atualização preparada a partir do GitHub: ' + (tool.updated_from || 'versão do catálogo') + ' → ' + tool.updated_to + '. ', 'hint tool-upstream');
+      const undo = node('button', 'Voltar à versão do catálogo', 'btn ghost small');
+      undo.disabled = busy;
+      undo.onclick = async () => { await act(() => checked('discard_tool_update', tool.key)); };
+      row.append(undo);
+      card.append(row);
+      return;
+    }
+    const seen = upstream[tool.key];
+    if (!seen) return;
+    if (seen.estado === 'atual') { card.append(node('p', 'GitHub: está na versão mais recente (' + seen.atual + ').', 'hint tool-upstream')); return; }
+    if (seen.estado === 'erro') { card.append(node('p', 'GitHub: não consegui verificar — ' + seen.motivo, 'hint tool-upstream')); return; }
+    if (seen.estado !== 'nova') return;
+    const row = node('p', 'Versão nova no GitHub: ' + seen.nova + ' (catálogo: ' + seen.atual + '). ', 'notice tool-upstream');
+    if (seen.pode) {
+      const go = node('button', 'Preparar atualização', 'btn ghost small');
+      go.disabled = busy;
+      go.onclick = () => prepare([tool.key]);
+      row.append(go);
+    } else row.append(node('span', 'Não se atualiza sozinha: ' + seen.motivo + '.'));
+    card.append(row);
+  }
+
+  async function act(work) {
+    try { await work(); } catch (error) { upstreamNote = 'Erro: ' + (error && error.message ? error.message : error); }
+    await refresh();
+  }
+
+  async function checkUpstream() {
+    checking = true;
+    upstreamNote = 'A perguntar ao GitHub por versões novas…';
+    summary();
+    try {
+      const found = await checked('check_tool_updates');
+      upstream = Object.fromEntries((found.tools || []).map((row) => [row.key, row]));
+      const fresh = (found.tools || []).filter((row) => row.estado === 'nova');
+      const ready = fresh.filter((row) => row.pode);
+      upstreamNote = `GitHub: ${fresh.length} com versão nova (${ready.length} podem atualizar-se aqui)` +
+        (found.limite ? ' · o GitHub limitou as consultas: põe o token do GitHub ou tenta daqui a uma hora' : '');
+    } catch (error) { upstreamNote = 'Não consegui perguntar ao GitHub: ' + (error && error.message ? error.message : error); }
+    checking = false;
+    await refresh();
+  }
+
+  async function prepare(keys) {
+    upstreamNote = 'A preparar ' + keys.length + (keys.length === 1 ? ' atualização' : ' atualizações') + ' (a fixar o SHA-256 da versão nova)…';
+    summary();
+    try {
+      const done = await checked('prepare_tool_updates', keys);
+      for (const key of done.preparadas || []) selected.add(key);
+      const failed = done.falhadas || [];
+      upstreamNote = `${(done.preparadas || []).length} preparadas — carrega em «Instalar selecionadas» para as atualizar` +
+        (failed.length ? ' · falharam: ' + failed.map((row) => row.key + ' (' + row.error + ')').join('; ') : '');
+    } catch (error) { upstreamNote = 'Erro ao preparar: ' + (error && error.message ? error.message : error); }
+    await refresh();
+  }
+
   function summary() {
     const tools = data.tools || [];
     const count = (status) => tools.filter((tool) => tool.status === status).length;
@@ -98,6 +163,16 @@
     $id('tool-updates-summary').textContent = `${count('installed')} instaladas · ${count('missing') + count('partial')} por instalar · ${count('outdated')} a atualizar · ${count('pending')} não automáticas · ` +
       `pasta: ${data.root} · espaço livre: ${megabytes(data.free_bytes)}` + (chosen.length ? ` · selecionadas: ${chosen.length} (${megabytes(bytes)})` : '');
     const busy = running();
+    const note = $id('tool-updates-upstream');
+    note.textContent = upstreamNote;
+    note.classList.toggle('hidden', !upstreamNote);
+    const ready = tools.filter((tool) => !tool.updated_to && upstream[tool.key] && upstream[tool.key].estado === 'nova' && upstream[tool.key].pode);
+    const all = $id('tool-updates-prepare');
+    all.classList.toggle('hidden', !ready.length);
+    all.disabled = busy;
+    all.textContent = 'Preparar as ' + ready.length + ' atualizações';
+    all.onclick = () => prepare(ready.map((tool) => tool.key));
+    $id('tool-updates-check').disabled = busy || checking;
     $id('tool-updates-start').disabled = busy || !chosen.length;
     $id('tool-updates-select').disabled = busy;
     $id('tool-updates-cancel').classList.toggle('hidden', !busy);
@@ -168,6 +243,7 @@
   $id('tool-updates-close').onclick = () => modal.classList.add('hidden');
   modal.addEventListener('click', (event) => { if (event.target === modal) modal.classList.add('hidden'); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !modal.classList.contains('hidden')) modal.classList.add('hidden'); });
+  $id('tool-updates-check').onclick = checkUpstream;
   $id('tool-updates-select').onclick = () => { for (const tool of data.tools || []) if (selectable(tool)) selected.add(tool.key); render(); };
   $id('tool-updates-start').onclick = guard(start);
   $id('tool-updates-cancel').onclick = guard(async () => { data.job = (await checked('cancel_tool_updates')).job; summary(); });

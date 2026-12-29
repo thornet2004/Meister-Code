@@ -51,6 +51,8 @@ MAX_DESCRIPTION = 400
 # lista privada do dono, ao lado do manifesto da app: ferramentas de repositórios PRIVADOS do GitHub.
 # NÃO vai para a cópia pública (publicar.py exclui-a). Precisa de um token do dono (config.json ou MEISTER_GITHUB_TOKEN).
 PRIVATE_NAME = 'tools_manifest_privado.json'
+UPDATES_NAME = 'atualizacoes.json'  # versões novas preparadas a partir do GitHub (pasta de dados)
+UPDATE_HOSTS = ('https://github.com/', 'https://codeload.github.com/')
 PRIVATE_GROUP = 'P'
 PRIVATE_TITLE = 'Privadas do dono: descarregadas de repositórios privados do GitHub (precisam do token nas Definições), com commit fixo'
 GITHUB_API = 'https://api.github.com'
@@ -110,10 +112,7 @@ def github_token() -> str:
         return ''
 
 
-def load_private(app_only=True):
-    """Entradas da lista privada do dono (``tools_manifest_privado.json`` ao lado do manifesto da app).
-    Devolve [] se o ficheiro não existe ou está estragado — nunca parte o manifesto da app."""
-    path = app_dir() / PRIVATE_NAME
+def _read_private(path: Path) -> list:
     if not path.is_file():
         return []
     try:
@@ -122,6 +121,42 @@ def load_private(app_only=True):
         return []
     rows = data.get('tools') if isinstance(data, dict) and data.get('version') == 1 else None
     return rows if isinstance(rows, list) else []
+
+
+def load_private(app_only=True):
+    """Entradas da lista privada do dono (``tools_manifest_privado.json`` ao lado do manifesto da app).
+    Devolve [] se o ficheiro não existe ou está estragado — nunca parte o manifesto da app."""
+    return _read_private(app_dir() / PRIVATE_NAME)
+
+
+def private_path(root) -> Path:
+    """A lista privada na pasta de dados (``Ferramentas``): é aí que o dono a põe na app instalada,
+    porque o pacote de distribuição (que pode ser público) nunca a leva."""
+    return Path(root) / PRIVATE_NAME
+
+
+def with_private(base: dict, root) -> tuple:
+    """(manifesto com as entradas privadas da pasta de dados, mensagens sobre as ignoradas).
+    Uma entrada com a chave de outra privada já carregada substitui-a; nunca substitui uma da app."""
+    rows = _read_private(private_path(root))
+    if not rows:
+        return base, []
+    groups = {**base.get('groups', {}), PRIVATE_GROUP: PRIVATE_TITLE}
+    tools, errors = list(base['tools']), []
+    for tool in rows:
+        key = tool.get('key') if isinstance(tool, dict) else None
+        same = [item for item in tools if item.get('key') == key]
+        if same and same[0].get('group') != PRIVATE_GROUP:
+            errors.append('Entrada privada ignorada: a chave %s já é de uma ferramenta da app.' % key)
+            continue
+        candidate = [item for item in tools if item.get('key') != key] + [tool]
+        try:
+            validate(dict(base, tools=candidate, groups=groups))
+        except (InstallError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            errors.append('Entrada privada ignorada: %s' % exc)
+            continue
+        tools = candidate
+    return dict(base, tools=tools, groups=groups), errors
 
 
 def load_manifest(path=None) -> dict:
@@ -279,13 +314,91 @@ def load_extra(root, base_keys) -> tuple:
     return tools, errors
 
 
-def with_extra(base: dict, root) -> dict:
-    """O manifesto da app mais as entradas válidas da lista extra de ``root`` (num grupo à parte)."""
+def with_extra(base: dict, root, updates=True) -> dict:
+    """O manifesto da app mais as entradas válidas da lista extra de ``root`` (num grupo à parte) e, com
+    ``updates``, as versões novas já preparadas a partir do GitHub."""
+    base, private_errors = with_private(base, root)
     extras, errors = load_extra(root, {tool['key'] for tool in base['tools']})
-    manifest = dict(base, tools=list(base['tools']) + extras, extra_errors=errors)
+    manifest = dict(base, tools=list(base['tools']) + extras)
     if extras:
         manifest['groups'] = {**base.get('groups', {}), EXTRA_GROUP: EXTRA_TITLE}
+    manifest, update_errors = with_updates(manifest, root) if updates else (manifest, [])
+    manifest['extra_errors'] = private_errors + errors + update_errors
     return manifest
+
+
+def updates_path(root) -> Path:
+    return Path(root) / UPDATES_NAME
+
+
+def fingerprint(tool: dict) -> list:
+    """Os identificadores dos passos de uma entrada: mudam quando a entrada do catálogo muda de versão."""
+    return [step_id(tool, index) for index in range(len(tool.get('steps', [])))]
+
+
+def load_updates(root) -> dict:
+    data = _read_json(updates_path(root))
+    rows = data.get('tools') if isinstance(data, dict) and data.get('version') == 1 else None
+    return rows if isinstance(rows, dict) else {}
+
+
+def save_updates(root, rows: dict) -> None:
+    path = updates_path(root)
+    if not rows:
+        _remove(path)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    temporary.write_text(json.dumps(dict(version=1, tools=rows), ensure_ascii=False, indent=1), encoding='utf-8')
+    _replace(temporary, path)
+
+
+def _update_allowed(old: dict, new: dict) -> bool:
+    """Uma atualização preparada só pode trocar a versão do que se descarrega do GitHub: mesma ferramenta,
+    mesma pasta, mesmos passos pela mesma ordem; os passos que executam programas ficam exatamente iguais."""
+    for field in ('key', 'group', 'folder', 'automatic', 'requires', 'cleanup', 'name'):
+        if old.get(field) != new.get(field):
+            return False
+    olds, news = old.get('steps', []), new.get('steps', [])
+    if len(olds) != len(news):
+        return False
+    for before, after in zip(olds, news):
+        if before == after:
+            continue
+        if before.get('action') != after.get('action') or before['action'] == 'run':
+            return False
+        for field in ('to', 'strip', 'merge', 'format', 'only_top', 'transient', 'repository'):
+            if before.get(field) != after.get(field):
+                return False
+        if after['action'] != 'source-privado' and not str(after.get('url', '')).startswith(UPDATE_HOSTS):
+            return False
+    return True
+
+
+def with_updates(base: dict, root) -> tuple:
+    """(manifesto com as versões novas preparadas, mensagens). Uma atualização preparada só vale enquanto
+    a entrada do catálogo for a mesma de quando foi preparada: se a app trouxer outra versão, é ignorada."""
+    rows = load_updates(root)
+    if not rows:
+        return base, []
+    tools, errors = list(base['tools']), []
+    for position, tool in enumerate(tools):
+        row = rows.get(tool.get('key'))
+        if not isinstance(row, dict) or not isinstance(row.get('tool'), dict):
+            continue
+        try:
+            if row.get('base') != fingerprint(tool):
+                continue  # o catálogo mudou desde então: vale o catálogo
+            new = dict(row['tool'], updated_from=str(row.get('de', ''))[:80], updated_to=str(row.get('para', ''))[:80])
+            if not _update_allowed(tool, new):
+                raise InstallError('altera mais do que a versão')
+            candidate = tools[:position] + [new] + tools[position + 1:]
+            validate(dict(base, tools=candidate))
+        except (InstallError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            errors.append('Atualização preparada ignorada (%s): %s' % (tool.get('key'), exc))
+            continue
+        tools = candidate
+    return dict(base, tools=tools), errors
 
 
 def save_extra_tool(root, tool: dict, base: dict) -> None:
@@ -392,8 +505,11 @@ def tool_status(root: Path, tool: dict) -> str:
     # para não obrigar a um download enorme desnecessário.
     content_ids = {step_id(tool, index) for index, step in enumerate(steps) if step['action'] != 'run'}
     recorded_ids = done_ids | legacy
-    from_github = any(step['action'] in ('source', 'source-privado') for step in steps)
-    if present and tool.get('automatic') and content_ids and not (content_ids & recorded_ids) and (recorded_ids or from_github):
+    from_github = bool(tool.get('updated_to')) or any(step['action'] in ('source', 'source-privado') for step in steps)
+    # sem sinal de presença no catálogo, vale o que os passos deixam na pasta (se houver registo de uma instalação)
+    there = present or (bool(recorded_ids) and any(_exists(folder / (step.get('check') or step['to'])) for step in steps
+                                                   if step['action'] != 'run' and not step.get('transient')))
+    if there and tool.get('automatic') and content_ids and not (content_ids & recorded_ids) and (recorded_ids or from_github):
         return 'outdated'
     # instalada por uma via anterior a este instalador (sem registo dele): basta o sinal de presença
     if not done_ids and present:
@@ -413,7 +529,8 @@ def state(root, manifest) -> list:
                          folder=tool.get('folder', tool['key']), group=tool['group'], version=tool.get('version', ''), repo=tool.get('repo', ''),
                          automatic=bool(tool.get('automatic')), pending=tool.get('pending', ''), status=tool_status(root, tool), integrated=tool.get('integrated', True),
                          license=tool.get('license', ''), requires=tool.get('requires', []), runs=sorted({step['kind'] for step in steps if step['action'] == 'run'}),
-                         download_bytes=sum(step.get('bytes', 0) for step in steps), installed_mb=tool.get('installed_mb', 0), note=tool.get('note', '')))
+                         download_bytes=sum(step.get('bytes', 0) for step in steps), installed_mb=tool.get('installed_mb', 0), note=tool.get('note', ''),
+                         updated_from=tool.get('updated_from', ''), updated_to=tool.get('updated_to', '')))
     return rows
 
 

@@ -168,6 +168,31 @@ class InstallerTests(Base):
             (self.root / 'Bin' / name).unlink(missing_ok=True)
         self.assertEqual(tool_status(self.root, data['tools'][0]), 'installed')
 
+    def test_private_list_in_the_data_folder_is_loaded_and_updates_the_existing_folder(self):
+        # a app instalada não leva a lista privada: o dono põe-na na pasta Ferramentas
+        import json
+        from tool_installer import PRIVATE_NAME, tool_status, with_extra
+        base = self.manifest(tool('Alpha', [self.serve('Alpha', self.app)]))
+        privada = dict(key='Priv', folder='Pasta_Antiga', name='Privada', group='P', repo='https://github.com/x/priv', version='1', installed_mb=1, requires=[],
+                       note='', automatic=True, pending='', present='Pasta_Antiga/ferramenta.json',
+                       steps=[dict(action='source-privado', what='privada', repository='x/priv', ref='a' * 40, file='priv.tar.gz', format='tar', strip=1, merge=True, to='.', check='ferramenta.json')])
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / PRIVATE_NAME).write_text(json.dumps(dict(version=1, tools=[privada, dict(privada, key='Alpha'), dict(key='Estragada')])), encoding='utf-8')
+        merged = with_extra(base, self.root)
+        self.assertEqual([item['key'] for item in merged['tools']], ['Alpha', 'Priv'])
+        self.assertEqual(merged['tools'][0]['group'], 'A', 'uma entrada privada nunca substitui uma ferramenta da app')
+        self.assertEqual(len(merged['extra_errors']), 2)
+        self.assertIn('P', merged['groups'])
+        priv = merged['tools'][1]
+        self.assertEqual(tool_status(self.root, priv), 'missing')
+        # cópia antiga posta à mão nessa pasta, sem registo: fica atualizável no sítio
+        (self.root / 'Pasta_Antiga').mkdir()
+        (self.root / 'Pasta_Antiga' / 'ferramenta.json').write_text('{}', encoding='utf-8')
+        self.assertEqual(tool_status(self.root, priv), 'outdated')
+        # ficheiro estragado não parte a lista da app
+        (self.root / PRIVATE_NAME).write_text('{nao e json', encoding='utf-8')
+        self.assertEqual([item['key'] for item in with_extra(base, self.root)['tools']], ['Alpha'])
+
     def test_wrong_hash_is_rejected_and_previous_install_survives(self):
         Installer(self.root, self.data).run(['Alpha'])
         newer = make_zip({'bin/tool.exe': b'versao nova'})

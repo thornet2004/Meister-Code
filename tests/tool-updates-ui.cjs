@@ -37,7 +37,7 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
     await page.waitForSelector('#tool-updates-list .tool-update');
     assert.equal(await page.locator('#tool-updates-list .tool-update').count(), 5);
     assert.deepEqual(await page.$$eval('#tool-updates-list h4', (n) => n.map((x) => x.textContent)), ['Arquivos portáteis', 'Site oficial', 'A pedido']);
-    assert.match(await page.textContent('#tool-updates-summary'), /1 instaladas · 3 por instalar · 1 não automáticas · pasta: C:\/app\/Ferramentas · espaço livre: 51200 MB/);
+    assert.match(await page.textContent('#tool-updates-summary'), /1 instaladas · 3 por instalar · 0 a atualizar · 1 não automáticas · pasta: C:\/app\/Ferramentas · espaço livre: 51200 MB/);
     // só se pode escolher o que é automático e ainda não está instalado
     const boxes = await page.$$eval('#tool-updates-list .tool-update', (cards) => cards.map((c) => [c.dataset.toolKey, c.querySelector('input').disabled, c.querySelector('.badge').textContent]));
     assert.deepEqual(boxes, [['Pronta', true, 'Instalada'], ['Falta', false, 'Por instalar'], ['Meia', false, 'Incompleta'], ['Manual', true, 'Não automática'], ['Nova', false, 'Por instalar']]);

@@ -499,6 +499,62 @@ class SystemApi:
         except Exception as exc:
             return _err(str(exc))
 
+    def check_tool_updates(self) -> dict:
+        """Pergunta ao GitHub de cada ferramenta se há uma versão mais recente do que a do catálogo.
+        Só lê (pedido explícito do utilizador no painel); nada é descarregado nem alterado."""
+        try:
+            import tool_installer
+            import tool_updates
+            installer = self._tool_updates()
+            catalog = tool_installer.with_extra(installer.base, installer.root, updates=False)
+            found = tool_updates.check(catalog)
+            self._tool_update_check = {row['key']: row for row in found['tools']}
+            prepared = {tool['key'] for tool in installer.manifest['tools'] if tool.get('updated_to')}
+            rows = [dict({name: value for name, value in row.items() if not name.startswith('_')}, preparada=row['key'] in prepared) for row in found['tools']]
+            return _ok(tools=rows, limite=found['limite'], github_token_set=bool(tool_installer.github_token()))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def prepare_tool_updates(self, keys) -> dict:
+        """Prepara a atualização das ferramentas escolhidas para a versão encontrada por ``check_tool_updates``:
+        fixa o endereço e o SHA-256 da versão nova na pasta de dados. A instalação faz-se depois, pelo botão de sempre."""
+        try:
+            import tool_installer
+            import tool_updates
+            if not isinstance(keys, list) or not keys or len(keys) > 100 or not all(isinstance(key, str) for key in keys):
+                return _err('Escolhe pelo menos uma ferramenta.')
+            installer = self._tool_updates()
+            if installer.status()['state'] == 'running':
+                return _err('Há uma instalação em curso; espera que acabe.')
+            seen = getattr(self, '_tool_update_check', None) or {}
+            catalog = tool_installer.with_extra(installer.base, installer.root, updates=False)
+            done, failed = [], []
+            for key in keys:
+                try:
+                    if key not in seen:
+                        raise tool_installer.InstallError('procura primeiro as atualizações')
+                    tool_updates.prepare(installer.root, installer.manifest, catalog, seen[key])
+                    done.append(key)
+                except Exception as exc:  # noqa: BLE001  (rede, disco, validação)
+                    failed.append(dict(key=key, error=str(exc)[:300]))
+            installer.reload()
+            return _ok(preparadas=done, falhadas=failed)
+        except Exception as exc:
+            return _err(str(exc))
+
+    def discard_tool_update(self, key) -> dict:
+        """Deita fora a atualização preparada de uma ferramenta: volta a valer a versão do catálogo da app."""
+        try:
+            import tool_updates
+            installer = self._tool_updates()
+            if installer.status()['state'] == 'running':
+                return _err('Há uma instalação em curso; espera que acabe.')
+            removed = tool_updates.discard(installer.root, key) if isinstance(key, str) else False
+            installer.reload()
+            return _ok(removida=removed)
+        except Exception as exc:
+            return _err(str(exc))
+
     def get_catalog_news(self) -> dict:
         """Ferramentas e integrações MCP novas desde a última vez (para o aviso de arranque).
 

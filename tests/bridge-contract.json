@@ -127,6 +127,10 @@
    "manifest_url"
   ]
  },
+ "check_tool_updates": {
+  "defaults": [],
+  "params": []
+ },
  "choose_project_folder": {
   "defaults": [],
   "params": []
@@ -198,6 +202,12 @@
  "diagnose_remote_control": {
   "defaults": [],
   "params": []
+ },
+ "discard_tool_update": {
+  "defaults": [],
+  "params": [
+   "key"
+  ]
  },
  "disconnect_mcp_oauth": {
   "defaults": [],
@@ -551,6 +561,12 @@
  "ping": {
   "defaults": [],
   "params": []
+ },
+ "prepare_tool_updates": {
+  "defaults": [],
+  "params": [
+   "keys"
+  ]
  },
  "read_git_conflict": {
   "defaults": [],

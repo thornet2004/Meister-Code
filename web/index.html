@@ -190,10 +190,11 @@
       <div class="modal-body">
         <p class="hint">As ferramentas não vêm com a app: são descarregadas dos endereços fixos da lista (Sources_ferramentas.md), uma a uma, e só são usadas se o SHA-256 bater certo. Uma falha ou um cancelamento não estragam o que já estava instalado.</p>
         <p id="tool-updates-summary" class="hint" role="status">A ler a lista…</p>
+        <p id="tool-updates-upstream" class="notice hidden" role="status"></p>
         <div id="tool-updates-progress" class="tool-updates-progress hidden"><div class="tool-updates-track"><span id="tool-updates-bar"></span></div><p id="tool-updates-message" role="status"></p></div>
         <div id="tool-updates-list" class="tools-inventory"></div>
       </div>
-      <div class="modal-foot"><button id="tool-updates-select" class="btn ghost">Selecionar as que faltam</button><button id="tool-updates-cancel" class="btn ghost hidden">Cancelar instalação</button><button id="tool-updates-start" class="btn primary" disabled>Instalar selecionadas</button></div>
+      <div class="modal-foot"><button id="tool-updates-check" class="btn ghost" title="Pergunta ao GitHub de cada ferramenta se há uma versão mais recente. Só consulta; não instala nada.">Procurar atualizações no GitHub</button><button id="tool-updates-prepare" class="btn ghost hidden"></button><button id="tool-updates-select" class="btn ghost">Selecionar as que faltam</button><button id="tool-updates-cancel" class="btn ghost hidden">Cancelar instalação</button><button id="tool-updates-start" class="btn primary" disabled>Instalar selecionadas</button></div>
     </div>
   </div>
 
