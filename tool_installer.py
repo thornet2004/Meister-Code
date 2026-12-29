@@ -35,7 +35,7 @@ import tarfile
 import threading
 import time
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 MANIFEST_NAME = 'tools_manifest.json'
@@ -52,7 +52,6 @@ MAX_DESCRIPTION = 400
 # NÃO vai para a cópia pública (publicar.py exclui-a). Precisa de um token do dono (config.json ou MEISTER_GITHUB_TOKEN).
 PRIVATE_NAME = 'tools_manifest_privado.json'
 UPDATES_NAME = 'atualizacoes.json'  # versões novas preparadas a partir do GitHub (pasta de dados)
-UPDATE_HOSTS = ('https://github.com/', 'https://codeload.github.com/')
 PRIVATE_GROUP = 'P'
 PRIVATE_TITLE = 'Privadas do dono: descarregadas de repositórios privados do GitHub (precisam do token nas Definições), com commit fixo'
 GITHUB_API = 'https://api.github.com'
@@ -353,9 +352,27 @@ def save_updates(root, rows: dict) -> None:
     _replace(temporary, path)
 
 
+_ORIGINS = (re.compile(r'^https://github\.com/[^/]+/[^/]+/releases/download/'), re.compile(r'^https://codeload\.github\.com/[^/]+/[^/]+/'),
+            re.compile(r'^https://huggingface\.co/[^/]+/[^/]+/resolve/'), re.compile(r'^https://go\.dev/dl/'),
+            re.compile(r'^https://files\.pythonhosted\.org/packages/'))
+_VERSION_FIELDS = frozenset({'url', 'sha256', 'bytes', 'file', 'what', 'check', 'commit', 'ref', 'publisher_digest', 'to'})
+_RUN_VERSION_FIELDS = frozenset({'dir', 'check', 'path', 'archive', 'scm_version'})
+
+
+def update_origin(url) -> str:
+    """De onde vem um ficheiro, para efeitos de atualização: o repositório (GitHub, Hugging Face) ou o sítio
+    oficial (go.dev, PyPI). '' para tudo o resto, que não se atualiza sozinho."""
+    for pattern in _ORIGINS:
+        found = pattern.match(str(url or ''))
+        if found:
+            return found.group(0).lower()
+    return ''
+
+
 def _update_allowed(old: dict, new: dict) -> bool:
-    """Uma atualização preparada só pode trocar a versão do que se descarrega do GitHub: mesma ferramenta,
-    mesma pasta, mesmos passos pela mesma ordem; os passos que executam programas ficam exatamente iguais."""
+    """Uma atualização preparada só pode trocar a versão: mesma ferramenta, mesma pasta, mesmos passos pela
+    mesma ordem. Num passo de descarga só mudam o endereço (da mesma origem), o SHA-256, o tamanho e o nome do
+    ficheiro; num passo que executa programas só mudam os caminhos que levam a versão no nome."""
     for field in ('key', 'group', 'folder', 'automatic', 'requires', 'cleanup', 'name'):
         if old.get(field) != new.get(field):
             return False
@@ -365,12 +382,16 @@ def _update_allowed(old: dict, new: dict) -> bool:
     for before, after in zip(olds, news):
         if before == after:
             continue
-        if before.get('action') != after.get('action') or before['action'] == 'run':
-            return False
-        for field in ('to', 'strip', 'merge', 'format', 'only_top', 'transient', 'repository'):
-            if before.get(field) != after.get(field):
+        changed = {field for field in set(before) | set(after) if before.get(field) != after.get(field)}
+        if before.get('action') == 'run':
+            if not changed <= _RUN_VERSION_FIELDS:
                 return False
-        if after['action'] != 'source-privado' and not str(after.get('url', '')).startswith(UPDATE_HOSTS):
+            continue
+        if not changed <= _VERSION_FIELDS:
+            return False
+        if 'to' in changed and PurePosixPath(str(before.get('to', '')).replace('\\', '/')).parent != PurePosixPath(str(after.get('to', '')).replace('\\', '/')).parent:
+            return False
+        if after['action'] != 'source-privado' and (not update_origin(after.get('url')) or update_origin(after.get('url')) != update_origin(before.get('url'))):
             return False
     return True
 
@@ -740,11 +761,14 @@ class Installer:
             for stale in folder.glob(pattern):
                 _remove(stale)
         done_ids, legacy = recorded(folder)
+        fresh_content = fresh_transient = False
         try:
             for index, step in enumerate(steps):
                 if self.stop.is_set():
                     raise Cancelled()
-                if step_done(folder, tool, index, done_ids, legacy):
+                # um passo que executa programas repete-se quando aquilo de que parte foi descarregado de novo nesta passagem
+                again = step['action'] == 'run' and (fresh_transient if step['kind'] in ('pip-wheels', 'setup-exe') else fresh_content)
+                if not again and step_done(folder, tool, index, done_ids, legacy):
                     continue
                 if step['action'] == 'run':
                     self._update(message='%s: %s…' % (tool['name'], step.get('what', step['kind'])))
@@ -753,6 +777,10 @@ class Installer:
                         raise InstallError('O passo «%s» terminou sem produzir %s.' % (step.get('what', step['kind']), step['check']))
                 else:
                     self._file_step(tool, folder, step)
+                    if step.get('transient'):
+                        fresh_transient = True
+                    else:
+                        fresh_content = True
                 done_ids.add(step_id(tool, index))
                 self._write_record(tool, folder, done_ids)
         finally:

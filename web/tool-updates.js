@@ -97,8 +97,12 @@
   // Linha «no GitHub»: versão nova encontrada, preparar a atualização ou voltar à versão do catálogo.
   function upstreamLine(card, tool) {
     const busy = running();
-    if (tool.updated_to) {
-      const row = node('p', 'Atualização preparada a partir do GitHub: ' + (tool.updated_from || 'versão do catálogo') + ' → ' + tool.updated_to + '. ', 'hint tool-upstream');
+    const seen = upstream[tool.key];
+    // já está na versão que a origem tem (preparada por aqui): não é novidade outra vez
+    if (tool.updated_to && !(seen && seen.estado === 'nova' && seen.nova !== tool.updated_to)) {
+      const applied = tool.status === 'installed';
+      const row = node('p', (applied ? 'Atualizada a partir da origem: ' : 'Atualização preparada a partir da origem: ') + (tool.updated_from || 'versão do catálogo') + ' → ' + tool.updated_to +
+        (applied ? '. ' : '. Falta instalar. '), 'hint tool-upstream');
       const undo = node('button', 'Voltar à versão do catálogo', 'btn ghost small');
       undo.disabled = busy;
       undo.onclick = async () => { await act(() => checked('discard_tool_update', tool.key)); };
@@ -106,19 +110,42 @@
       card.append(row);
       return;
     }
-    const seen = upstream[tool.key];
     if (!seen) return;
-    if (seen.estado === 'atual') { card.append(node('p', 'GitHub: está na versão mais recente (' + seen.atual + ').', 'hint tool-upstream')); return; }
-    if (seen.estado === 'erro') { card.append(node('p', 'GitHub: não consegui verificar — ' + seen.motivo, 'hint tool-upstream')); return; }
+    if (seen.estado === 'atual') { card.append(node('p', 'Origem: está na versão mais recente (' + seen.atual + ').', 'hint tool-upstream')); return; }
+    if (seen.estado === 'erro') { card.append(node('p', 'Origem: não consegui verificar — ' + seen.motivo, 'hint tool-upstream')); return; }
     if (seen.estado !== 'nova') return;
-    const row = node('p', 'Versão nova no GitHub: ' + seen.nova + ' (catálogo: ' + seen.atual + '). ', 'notice tool-upstream');
-    if (seen.pode) {
-      const go = node('button', 'Preparar atualização', 'btn ghost small');
+    const picks = seen.escolher || [];
+    const row = node('p', 'Versão nova na origem: ' + seen.nova + ' (' + (tool.updated_to ? 'tens: ' + tool.updated_to : 'catálogo: ' + seen.atual) + '). ', (seen.pode || picks.length ? 'notice' : 'hint') + ' tool-upstream');
+    if (seen.pode || picks.length) {
+      // o nome do ficheiro mudou: escolhe-se à mão qual é o da versão nova
+      const chosen = {};
+      for (const pick of picks) {
+        const select = document.createElement('select');
+        select.className = 'tool-upstream-pick';
+        select.setAttribute('aria-label', 'Ficheiro da versão nova que substitui ' + pick.ficheiro);
+        for (const name of pick.opcoes) { const option = document.createElement('option'); option.value = name; option.textContent = name; select.append(option); }
+        chosen[pick.passo] = select;
+        row.append(node('span', 'O ficheiro ' + pick.ficheiro + ' mudou de nome; o novo é: '), select, ' ');
+      }
+      const go = node('button', picks.length ? 'Preparar com este ficheiro' : 'Preparar atualização', 'btn ghost small');
       go.disabled = busy;
-      go.onclick = () => prepare([tool.key]);
+      go.onclick = () => {
+        if (!runsAccepted([seen])) return;
+        prepare([tool.key], picks.length ? {[tool.key]: Object.fromEntries(Object.entries(chosen).map(([step, select]) => [step, select.value]))} : null);
+      };
       row.append(go);
-    } else row.append(node('span', 'Não se atualiza sozinha: ' + seen.motivo + '.'));
+      if ((seen.corre || []).length) row.append(node('span', ' Corre programas sobre o código novo: ' + seen.corre.join(', ') + '.'));
+    } else row.append(node('span', 'Não se atualiza por aqui: ' + seen.motivo + '.'));
     card.append(row);
+  }
+
+  // Atualizações cuja instalação corre programas (npm, pip, instaladores) sobre código que ninguém reviu: pede-se confirmação.
+  function runsAccepted(rows) {
+    const risky = rows.filter((row) => (row.corre || []).length);
+    if (!risky.length) return true;
+    return window.confirm('A instalação destas atualizações corre programas sobre código novo que não foi revisto:\n\n' +
+      risky.map((row) => row.name + ' — ' + row.corre.join(', ')).join('\n') +
+      '\n\nSe a instalação falhar, usa «Voltar à versão do catálogo» e instala de novo.\n\nPreparar mesmo assim?');
   }
 
   async function act(work) {
@@ -126,27 +153,46 @@
     await refresh();
   }
 
+  // O resumo diz o que há por fazer — não repete como novidade o que já foi atualizado por aqui.
+  function upstreamSummary(rows) {
+    const tools = Object.fromEntries((data.tools || []).map((tool) => [tool.key, tool]));
+    const fresh = rows.filter((row) => row.estado === 'nova');
+    const same = (row) => tools[row.key] && tools[row.key].updated_to === row.nova;
+    const done = fresh.filter((row) => same(row) && tools[row.key].status === 'installed');
+    const waiting = fresh.filter((row) => same(row) && tools[row.key].status !== 'installed');
+    const open = fresh.filter((row) => !same(row));
+    const ready = open.filter((row) => row.pode);
+    const pick = open.filter((row) => !row.pode && (row.escolher || []).length);
+    const rest = open.length - ready.length - pick.length;
+    const failed = rows.filter((row) => row.estado === 'erro').length;
+    const parts = [ready.length ? `${ready.length} com versão nova por atualizar` : 'Nada para atualizar aqui'];
+    if (pick.length) parts.push(`${pick.length} a pedir que escolhas o ficheiro`);
+    if (waiting.length) parts.push(`${waiting.length} preparadas, falta instalar`);
+    if (done.length) parts.push(`${done.length} já atualizadas por aqui`);
+    if (rest) parts.push(`${rest} com versão nova que só mudam com a app`);
+    if (failed) parts.push(`${failed} que não consegui verificar`);
+    return parts.join(' · ');
+  }
+
   async function checkUpstream() {
     checking = true;
-    upstreamNote = 'A perguntar ao GitHub por versões novas…';
+    upstreamNote = 'A perguntar à origem de cada ferramenta por versões novas…';
     summary();
     try {
       const found = await checked('check_tool_updates');
       upstream = Object.fromEntries((found.tools || []).map((row) => [row.key, row]));
-      const fresh = (found.tools || []).filter((row) => row.estado === 'nova');
-      const ready = fresh.filter((row) => row.pode);
-      upstreamNote = `GitHub: ${fresh.length} com versão nova (${ready.length} podem atualizar-se aqui)` +
-        (found.limite ? ' · o GitHub limitou as consultas: põe o token do GitHub ou tenta daqui a uma hora' : '');
-    } catch (error) { upstreamNote = 'Não consegui perguntar ao GitHub: ' + (error && error.message ? error.message : error); }
+      data = await checked('get_tool_updates');   // o estado de agora: o resumo compara com o que está instalado
+      upstreamNote = upstreamSummary(found.tools || []) + (found.limite ? ' · o GitHub limitou as consultas: põe o token do GitHub ou tenta daqui a uma hora' : '');
+    } catch (error) { upstreamNote = 'Não consegui procurar atualizações: ' + (error && error.message ? error.message : error); }
     checking = false;
     await refresh();
   }
 
-  async function prepare(keys) {
+  async function prepare(keys, choices) {
     upstreamNote = 'A preparar ' + keys.length + (keys.length === 1 ? ' atualização' : ' atualizações') + ' (a fixar o SHA-256 da versão nova)…';
     summary();
     try {
-      const done = await checked('prepare_tool_updates', keys);
+      const done = await checked('prepare_tool_updates', keys, choices || null);
       for (const key of done.preparadas || []) selected.add(key);
       const failed = done.falhadas || [];
       upstreamNote = `${(done.preparadas || []).length} preparadas — carrega em «Instalar selecionadas» para as atualizar` +
@@ -166,7 +212,8 @@
     const note = $id('tool-updates-upstream');
     note.textContent = upstreamNote;
     note.classList.toggle('hidden', !upstreamNote);
-    const ready = tools.filter((tool) => !tool.updated_to && upstream[tool.key] && upstream[tool.key].estado === 'nova' && upstream[tool.key].pode);
+    // em bloco só vão as que não correm programas sobre código novo; essas preparam-se uma a uma, com confirmação
+    const ready = tools.filter((tool) => upstream[tool.key] && upstream[tool.key].estado === 'nova' && upstream[tool.key].nova !== tool.updated_to && upstream[tool.key].pode && !(upstream[tool.key].corre || []).length);
     const all = $id('tool-updates-prepare');
     all.classList.toggle('hidden', !ready.length);
     all.disabled = busy;

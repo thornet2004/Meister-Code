@@ -87,8 +87,10 @@ class UpdatesTests(Base):
         self.assertEqual((rows['Rel']['atual'], rows['Rel']['nova'], rows['Rel']['pode']), ('v1.0.0', 'v1.2', True))
         self.assertEqual((rows['Fonte']['atual'], rows['Fonte']['nova'], rows['Fonte']['pode']), ('aaaaaaaa', 'bbbbbbbb (2026-12-21)', True))
         self.assertFalse(rows['SemFicheiro']['pode'])
-        self.assertIn('nome esperado', rows['SemFicheiro']['motivo'])
-        self.assertIn('npm-ci', rows['Presa']['motivo'])
+        self.assertIn('escolhe qual', rows['SemFicheiro']['motivo'])
+        self.assertEqual(rows['SemFicheiro']['escolher'], [dict(passo=0, ficheiro='outro-x64.exe', opcoes=['outro-amd64.exe', 'outro-arm64.exe'])])
+        self.assertEqual((rows['Presa']['pode'], rows['Presa']['corre']), (True, ['npm-ci']), 'atualiza-se, mas avisa que corre programas')
+        self.assertEqual((rows['Fonte']['corre'], rows['Nucleo']['corre'], rows['Nucleo']['escolher']), ([], [], []))
         self.assertIn('núcleo', rows['Nucleo']['motivo'])
         self.assertIn('token', rows['Privada']['motivo'])
         self.assertFalse(any('x/priv' in path for path in self.asked), 'sem token não se consulta o repositório privado')
@@ -171,6 +173,129 @@ class UpdatesTests(Base):
         self.assertEqual(job['results'][0]['status'], 'failed')
         self.assertEqual((self.root / 'Rel/app/tool.exe').read_bytes(), b'um', 'a instalação anterior fica')
 
+    # ------------------------------------------------------------------ escolher o ficheiro; passos de instalação
+    def test_the_user_picks_the_file_when_its_name_changed(self):
+        base = self.catalog(tool('Rel', [self.release_step('x/rel', 'v1', 'bin-x64.zip', make_zip({'a.txt': b'um'}), action='extract', format='zip', to='app', check='app/a.txt')]))
+        Installer(self.root, base).run(['Rel'])
+        self.publish('x/rel', 'v2', {'bin-win64.zip': make_zip({'a.txt': b'dois'}), 'bin-arm.zip': make_zip({'a.txt': b'arm'}), 'notas.txt': b'n'})
+        row = tool_updates.check(base)['tools'][0]
+        self.assertEqual((row['pode'], row['escolher'][0]['opcoes']), (False, ['bin-arm.zip', 'bin-win64.zip']))
+        for wrong in (None, {'0': 'notas.txt'}, {'0': 'inventado.zip'}):
+            with self.assertRaises(tool_installer.InstallError):
+                tool_updates.prepare(self.root, None, base, row, choices=wrong)
+        tool_updates.prepare(self.root, None, base, row, choices={'0': 'bin-win64.zip'})
+        self.assertEqual(Installer(self.root, base).run(['Rel'])['results'][0]['status'], 'installed')
+        self.assertEqual((self.root / 'Rel/app/a.txt').read_bytes(), b'dois')
+
+    def test_install_steps_follow_the_new_version_and_run_again(self):
+        def source(commit, text):
+            url = 'https://codeload.github.com/x/fonte/zip/' + commit
+            self.served[url] = make_zip({'fonte-%s/plugin.py' % commit: text})
+            return url
+        old = make_zip({'fonte-%s/plugin.py' % OLD: b'v1'})
+        steps = [dict(action='source', what='código-fonte', url=source(OLD, b'v1'), sha256=sha(old), bytes=len(old), file=OLD + '.zip', to='source',
+                      check='source/fonte-%s/plugin.py' % OLD, repository='x/fonte', commit=OLD),
+                 dict(action='run', kind='copy-file', what='instalar o plugin', **{'from': 'source/*/plugin.py'}, to='perfil/plugin.py', check='perfil/plugin.py')]
+        entry = tool('Fonte', steps, present='Fonte/source/fonte-%s/plugin.py' % OLD)
+        base = self.catalog(entry)
+        Installer(self.root, base).run(['Fonte'])
+        self.assertEqual((self.root / 'Fonte/perfil/plugin.py').read_bytes(), b'v1')
+        self.head('x/fonte', NEW)
+        source(NEW, b'v2')
+        row = tool_updates.check(base)['tools'][0]
+        new = tool_updates.prepare(self.root, None, base, row)
+        self.assertEqual((new['steps'][0]['check'], new['present']), ('source/fonte-%s/plugin.py' % NEW, 'Fonte/source/fonte-%s/plugin.py' % NEW))
+        self.assertEqual(Installer(self.root, base).run(['Fonte'])['results'][0]['status'], 'installed')
+        self.assertEqual((self.root / 'Fonte/perfil/plugin.py').read_bytes(), b'v2', 'o passo de instalação repete-se sobre o código novo')
+        # os caminhos de um passo que corre programas seguem o commit novo; o resto do passo não muda
+        run = dict(action='run', kind='npm-ci', what='dependências', dir='source/fonte-' + OLD, check='source/fonte-%s/node_modules' % OLD, lock_from='installer/x')
+        built = tool_updates.build(self.root, dict(entry, steps=[steps[0], run]), dict(row, _changes=row['_changes']))
+        self.assertEqual(built['steps'][1], dict(run, dir='source/fonte-' + NEW, check='source/fonte-%s/node_modules' % NEW))
+        self.assertTrue(tool_installer._update_allowed(dict(entry, steps=[steps[0], run]), built))
+        self.assertFalse(tool_installer._update_allowed(dict(entry, steps=[steps[0], run]), dict(built, steps=[built['steps'][0], dict(built['steps'][1], lock_from='installer/outro')])))
+
+    # ------------------------------------------------------------------ outras origens: PyPI, go.dev, Hugging Face
+    def wheel(self, name, version, tags, data, python='>=3.8'):
+        file = '%s-%s-%s.whl' % (name, version, tags)
+        url = 'https://files.pythonhosted.org/packages/ab/cd/' + file
+        self.served[url] = data
+        return dict(filename=file, url=url, size=len(data), digests=dict(sha256=sha(data)), packagetype='bdist_wheel', yanked=False, requires_python=python)
+
+    def wheel_step(self, name, version, tags, data):
+        item = self.wheel(name, version, tags, data)
+        return dict(action='copy', what='pacote ' + name, url=item['url'], sha256=sha(data), bytes=len(data), file=item['filename'], to='wheels/' + item['filename'])
+
+    def test_python_packages_follow_pypi_within_what_the_other_packages_accept(self):
+        base = self.catalog(tool('Pacotes', [self.wheel_step('aaa', '1.0', 'py3-none-any', b'a1'), self.wheel_step('bbb', '1.0', 'cp313-cp313-win_amd64', b'b1'),
+                                             self.wheel_step('ccc', '1.0', 'py3-none-any', b'c1')], version='1.0'))
+        Installer(self.root, base).run(['Pacotes'])
+        self.api['https://pypi.org/pypi/aaa/json'] = dict(info=dict(version='2.0', requires_dist=['bbb>=2,<3', 'zzz>=9; extra == "dev"', 'ccc; sys_platform == "nenhum"']), releases={
+            '1.0': [self.wheel('aaa', '1.0', 'py3-none-any', b'a1')], '2.0': [self.wheel('aaa', '2.0', 'py3-none-any', b'a2')], '3.0rc1': [self.wheel('aaa', '3.0rc1', 'py3-none-any', b'a3')]})
+        self.api['https://pypi.org/pypi/bbb/json'] = dict(info=dict(version='3.0', requires_dist=[]), releases={
+            '2.5': [self.wheel('bbb', '2.5', 'cp313-cp313-win_amd64', b'b25'), self.wheel('bbb', '2.5', 'cp312-cp312-win_amd64', b'outro')],
+            '2.6': [dict(self.wheel('bbb', '2.6', 'cp313-cp313-win_amd64', b'b26'), yanked=True)], '3.0': [self.wheel('bbb', '3.0', 'cp313-cp313-win_amd64', b'b3')]})
+        self.api['https://pypi.org/pypi/bbb/2.5/json'] = dict(info=dict(version='2.5', requires_dist=['aaa>=2']))
+        self.api['https://pypi.org/pypi/ccc/json'] = dict(info=dict(version='2.0', requires_dist=[]), releases={
+            '2.0': [self.wheel('ccc', '2.0', 'py3-none-any', b'c2', python='<3.0')], '1.5': [self.wheel('ccc', '1.5', 'cp39-abi3-win_amd64', b'c15')]})
+        row = tool_updates.check(base)['tools'][0]
+        self.assertEqual((row['estado'], row['pode'], row['nova']), ('nova', True, 'aaa 2.0 + bbb 2.5'))
+        self.assertEqual(row['atual'], 'aaa 1.0 + bbb 1.0 + ccc 1.0')
+        new = tool_updates.prepare(self.root, None, base, row)
+        self.assertEqual([step['file'] for step in new['steps']], ['aaa-2.0-py3-none-any.whl', 'bbb-2.5-cp313-cp313-win_amd64.whl', 'ccc-1.0-py3-none-any.whl'])
+        self.assertEqual((new['steps'][1]['to'], new['steps'][1]['sha256'], new['steps'][1]['publisher_digest']), ('wheels/bbb-2.5-cp313-cp313-win_amd64.whl', sha(b'b25'), True))
+        self.assertEqual(new['version'], '1.0', 'a versão da ferramenta só muda quando é a de um só pacote')
+        self.assertEqual(Installer(self.root, base).run(['Pacotes'])['results'][0]['status'], 'installed')
+        self.assertEqual((self.root / 'Pacotes/wheels/bbb-2.5-cp313-cp313-win_amd64.whl').read_bytes(), b'b25')
+        # pacotes que não batem entre si não se atualizam
+        tool_updates._CACHE.clear()
+        self.api['https://pypi.org/pypi/bbb/2.5/json'] = dict(info=dict(version='2.5', requires_dist=['aaa<2']))
+        row = tool_updates.check(base)['tools'][0]
+        self.assertEqual(row['estado'], 'erro')
+        self.assertIn('não batem entre si', row['motivo'])
+
+    def test_go_follows_the_newest_stable_release(self):
+        old, fresh = make_zip({'go/bin/go.exe': b'1.2.9'}), make_zip({'go/bin/go.exe': b'1.10.0'})
+        self.served['https://go.dev/dl/go1.2.9.windows-amd64.zip'] = old
+        self.served['https://go.dev/dl/go1.10.0.windows-amd64.zip'] = fresh
+        step = dict(action='extract', format='zip', what='Go', url='https://go.dev/dl/go1.2.9.windows-amd64.zip', sha256=sha(old), bytes=len(old), file='go1.2.9.windows-amd64.zip', to='app')
+        base = self.catalog(tool('Go', [step], version='1.2.9', present='Go/app/go/bin/go.exe'))
+        Installer(self.root, base).run(['Go'])
+        self.api['https://go.dev/dl/?mode=json'] = [
+            dict(version='go1.11rc1', stable=False, files=[]), dict(version='go1.9.4', stable=True, files=[]),
+            dict(version='go1.10.0', stable=True, files=[dict(filename='go1.10.0.linux-amd64.tar.gz', sha256='0' * 64, size=1), dict(filename='go1.10.0.windows-amd64.zip', sha256=sha(fresh), size=len(fresh))])]
+        row = tool_updates.check(base)['tools'][0]
+        self.assertEqual((row['atual'], row['nova'], row['pode']), ('go1.2.9', 'go1.10.0', True), '1.10 é mais recente do que 1.9')
+        new = tool_updates.prepare(self.root, None, base, row)
+        self.assertEqual((new['version'], new['steps'][0]['url']), ('1.10.0', 'https://go.dev/dl/go1.10.0.windows-amd64.zip'))
+        self.assertEqual(Installer(self.root, base).run(['Go'])['results'][0]['status'], 'installed')
+        self.assertEqual((self.root / 'Go/app/go/bin/go.exe').read_bytes(), b'1.10.0')
+
+    def test_a_model_is_new_only_when_the_file_the_tool_uses_changed(self):
+        def step(name, data, commit=OLD):
+            url = 'https://huggingface.co/o/m/resolve/%s/pt/vo%%C3%%A7/%s' % (commit, name)
+            self.served[url] = data
+            return dict(action='copy', what='modelo', url=url, sha256=sha(data), bytes=len(data), file=name, to='voices/' + name)
+        base = self.catalog(tool('Voz', [step('a.onnx', b'a1'), step('a.json', b'j1'), step('b.onnx', b'b1')], version='1.8.0'))
+        Installer(self.root, base).run(['Voz'])
+        tree = lambda a, j: [dict(type='file', path='pt/voç/a.onnx', oid='g1', size=130, lfs=dict(oid=sha(a), size=len(a))), dict(type='file', path='pt/voç/a.json', oid=j, size=2),  # noqa: E731
+                             dict(type='file', path='pt/voç/b.onnx', oid='g3', size=130, lfs=dict(oid=sha(b'b1'), size=2)), dict(type='directory', path='pt/voç/x')]
+        self.api['https://huggingface.co/api/models/o/m'] = dict(sha=NEW)
+        self.api['https://huggingface.co/api/models/o/m/tree/%s/pt/vo%%C3%%A7' % OLD] = tree(b'a1', 'git-1')
+        self.api['https://huggingface.co/api/models/o/m/tree/%s/pt/vo%%C3%%A7' % NEW] = tree(b'a1', 'git-1')
+        self.assertEqual(tool_updates.check(base)['tools'][0]['estado'], 'atual', 'o repositório mexeu, os ficheiros usados não')
+        tool_updates._CACHE.clear()
+        self.api['https://huggingface.co/api/models/o/m/tree/%s/pt/vo%%C3%%A7' % NEW] = tree(b'a2', 'git-2')
+        step('a.onnx', b'a2', NEW)
+        step('a.json', b'j2', NEW)
+        row = tool_updates.check(base)['tools'][0]
+        self.assertEqual((row['estado'], row['pode'], row['nova']), ('nova', True, 'modelo bbbbbbbb'))
+        new = tool_updates.prepare(self.root, None, base, row)
+        self.assertEqual([(item['url'].split('/')[6][:1], item['sha256'], item.get('publisher_digest')) for item in new['steps']],
+                         [('b', sha(b'a2'), True), ('b', sha(b'j2'), False), ('a', sha(b'b1'), None)], 'só mudam os ficheiros que mudaram; o pequeno fixa-se ao descarregar')
+        self.assertEqual(new['version'], '1.8.0+bbbbbbbb')
+        self.assertEqual(Installer(self.root, base).run(['Voz'])['results'][0]['status'], 'installed')
+        self.assertEqual(((self.root / 'Voz/voices/a.onnx').read_bytes(), (self.root / 'Voz/voices/a.json').read_bytes()), (b'a2', b'j2'))
+
     # ------------------------------------------------------------------ o ficheiro de atualizações não manda mais do que a versão
     def test_prepared_update_is_ignored_when_stale_or_when_it_changes_more_than_the_version(self):
         entry = tool('Rel', [self.release_step('x/rel', 'v1', 'rel.exe', b'um')])
@@ -189,6 +314,9 @@ class UpdatesTests(Base):
         self.assertEqual(load(good, fingerprint=['outro'])[0], entry)
         for bad in (dict(good, steps=good['steps'] + [dict(action='run', kind='setup-exe', what='x', check='y')]),                 # acrescenta um programa a correr
                     dict(good, steps=[dict(good['steps'][0], url='https://example.test/rel.exe')]),                                  # descarrega de outro sítio
+                    dict(good, steps=[dict(good['steps'][0], url='https://github.com/outro/rel/releases/download/v2/rel.exe')]),     # descarrega de outro repositório
+                    dict(good, steps=[dict(good['steps'][0], to='outra/tool.exe')]),                                                # muda de pasta dentro da ferramenta
+                    dict(good, steps=[dict(good['steps'][0], strip=2)]),                                                           # muda o modo de instalar
                     dict(good, steps=[dict(good['steps'][0], to='../fora.exe')]),                                                  # escreve noutro sítio
                     dict(good, folder='Outra'), dict(good, key='Outra'), dict(good, group='N')):
             found, errors = load(bad)

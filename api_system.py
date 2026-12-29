@@ -515,14 +515,20 @@ class SystemApi:
         except Exception as exc:
             return _err(str(exc))
 
-    def prepare_tool_updates(self, keys) -> dict:
+    def prepare_tool_updates(self, keys, choices=None) -> dict:
         """Prepara a atualização das ferramentas escolhidas para a versão encontrada por ``check_tool_updates``:
-        fixa o endereço e o SHA-256 da versão nova na pasta de dados. A instalação faz-se depois, pelo botão de sempre."""
+        fixa o endereço e o SHA-256 da versão nova na pasta de dados. A instalação faz-se depois, pelo botão de sempre.
+        ``choices`` ({ferramenta: {passo: ficheiro}}) diz qual é o ficheiro da release nova quando o nome mudou."""
         try:
             import tool_installer
             import tool_updates
             if not isinstance(keys, list) or not keys or len(keys) > 100 or not all(isinstance(key, str) for key in keys):
                 return _err('Escolhe pelo menos uma ferramenta.')
+            choices = choices if isinstance(choices, dict) else {}
+            picked = {}
+            for key, rows in choices.items():
+                if isinstance(rows, dict) and all(isinstance(name, str) and len(name) <= 200 for name in rows.values()):
+                    picked[str(key)] = {str(index): name for index, name in rows.items()}
             installer = self._tool_updates()
             if installer.status()['state'] == 'running':
                 return _err('Há uma instalação em curso; espera que acabe.')
@@ -533,7 +539,7 @@ class SystemApi:
                 try:
                     if key not in seen:
                         raise tool_installer.InstallError('procura primeiro as atualizações')
-                    tool_updates.prepare(installer.root, installer.manifest, catalog, seen[key])
+                    tool_updates.prepare(installer.root, installer.manifest, catalog, seen[key], choices=picked.get(key))
                     done.append(key)
                 except Exception as exc:  # noqa: BLE001  (rede, disco, validação)
                     failed.append(dict(key=key, error=str(exc)[:300]))

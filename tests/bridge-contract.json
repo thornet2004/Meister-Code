@@ -563,9 +563,12 @@
   "params": []
  },
  "prepare_tool_updates": {
-  "defaults": [],
+  "defaults": [
+   "None"
+  ],
   "params": [
-   "keys"
+   "keys",
+   "choices"
   ]
  },
  "read_git_conflict": {

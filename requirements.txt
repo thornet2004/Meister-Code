@@ -22,3 +22,5 @@ capstone>=5.0
 # Opcional: guardar a chave de API no cofre do SO.
 # Descomenta se quiseres usar a opção "keyring" na app.
 # keyring>=24.0
+# Comparar versões e exigências dos pacotes Python ao procurar atualizações das ferramentas (tool_updates.py).
+packaging>=23.0
