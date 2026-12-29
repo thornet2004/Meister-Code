@@ -384,8 +384,19 @@ def tool_status(root: Path, tool: dict) -> str:
     done = [step_done(folder, tool, index, done_ids, legacy) for index in range(len(steps))]
     if steps and all(done):
         return 'installed'
+    present = any(_exists(Path(root) / item) for item in _present_paths(tool))
+    # «Atualização disponível»: a ferramenta está na pasta mas NÃO na versão atual do catálogo.
+    # Vale para qualquer tipo quando há registo da instalação e nenhum identificador (SHA/commit) da
+    # versão atual está registado — o que está na pasta é outra versão. Vale também para código-fonte
+    # do GitHub posto sem registo (barato de refrescar). Um binário grande sem registo fica «Instalada»,
+    # para não obrigar a um download enorme desnecessário.
+    content_ids = {step_id(tool, index) for index, step in enumerate(steps) if step['action'] != 'run'}
+    recorded_ids = done_ids | legacy
+    from_github = any(step['action'] in ('source', 'source-privado') for step in steps)
+    if present and tool.get('automatic') and content_ids and not (content_ids & recorded_ids) and (recorded_ids or from_github):
+        return 'outdated'
     # instalada por uma via anterior a este instalador (sem registo dele): basta o sinal de presença
-    if not done_ids and any(_exists(Path(root) / item) for item in _present_paths(tool)):
+    if not done_ids and present:
         return 'installed'
     if tool.get('automatic'):
         return 'partial' if any(done) else 'missing'

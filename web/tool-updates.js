@@ -9,7 +9,7 @@
   const selected = new Set();
   let data = { tools: [], groups: {}, job: { state: 'idle', results: [] }, root: '', free_bytes: 0 };
   let timer = null;
-  const LABELS = { installed: 'Instalada', missing: 'Por instalar', partial: 'Incompleta', pending: 'Não automática' };
+  const LABELS = { installed: 'Instalada', missing: 'Por instalar', partial: 'Incompleta', outdated: 'Atualização disponível', pending: 'Não automática' };
   const RESULT = { installed: 'instalada agora', already: 'já estava instalada', failed: 'falhou', cancelled: 'cancelada', pending: 'não automática' };
 
   const node = (tag, text, className) => { const n = document.createElement(tag); if (text) n.textContent = text; if (className) n.className = className; return n; };
@@ -73,6 +73,7 @@
         head.append(title, node('span', LABELS[tool.status] || tool.status, 'badge ' + (tool.status === 'installed' ? 'tools-ready' : 'tools-pending')));
         card.append(head);
         if (tool.description) card.append(node('p', tool.description, 'tool-update-description'));
+        if (tool.status === 'outdated') card.append(node('p', 'Já tens esta ferramenta, mas o catálogo tem uma versão mais recente. Instalar atualiza-a.', 'hint'));
         if (tool.status !== 'installed' && tool.automatic) card.append(node('p', 'Download: ' + megabytes(tool.download_bytes) + (tool.installed_mb ? ' · instalada ocupa cerca de ' + tool.installed_mb + ' MB' : ''), 'hint'));
         if (!tool.automatic && tool.pending) card.append(node('p', 'Ainda não se instala sozinha: ' + tool.pending + '.', 'hint'));
         if (tool.requires && tool.requires.length) card.append(node('p', 'Depende de: ' + tool.requires.join(', '), 'hint'));
@@ -94,7 +95,7 @@
     const count = (status) => tools.filter((tool) => tool.status === status).length;
     const chosen = tools.filter((tool) => selected.has(tool.key));
     const bytes = chosen.reduce((total, tool) => total + (tool.download_bytes || 0), 0);
-    $id('tool-updates-summary').textContent = `${count('installed')} instaladas · ${count('missing') + count('partial')} por instalar · ${count('pending')} não automáticas · ` +
+    $id('tool-updates-summary').textContent = `${count('installed')} instaladas · ${count('missing') + count('partial')} por instalar · ${count('outdated')} a atualizar · ${count('pending')} não automáticas · ` +
       `pasta: ${data.root} · espaço livre: ${megabytes(data.free_bytes)}` + (chosen.length ? ` · selecionadas: ${chosen.length} (${megabytes(bytes)})` : '');
     const busy = running();
     $id('tool-updates-start').disabled = busy || !chosen.length;

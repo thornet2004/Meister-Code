@@ -135,6 +135,39 @@ class InstallerTests(Base):
         self.assertEqual(set(self.results(again).values()), {'already'})
         self.assertEqual(len(self.requests), before)
 
+    def test_github_tool_offers_update_when_the_manifest_moves_to_a_new_version(self):
+        from tool_installer import tool_status
+        old = make_zip({'repo-abc/f.txt': b'v1'})
+        data = self.manifest(tool('Src', [self.serve('Src', old, action='source', to='source', what='código', repository='x/src', commit='abc', strip=1, check='source/f.txt')], present='Src/source/f.txt'))
+        Installer(self.root, data).run(['Src'])
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'installed')
+        # o catálogo passa a apontar para outra versão (novo commit e novo conteúdo): pode atualizar-se
+        new = make_zip({'repo-def/f.txt': b'v2'})
+        data['tools'][0]['steps'][0] = self.serve('Src', new, action='source', to='source', what='código', repository='x/src', commit='def', strip=1, check='source/f.txt')
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'outdated')
+        # reinstalar atualiza para a versão nova
+        Installer(self.root, data).run(['Src'])
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'installed')
+        self.assertEqual((self.root / 'Src' / 'source' / 'f.txt').read_bytes(), b'v2')
+        # posta na pasta sem qualquer registo (via antiga/à mão): também fica 'outdated', não 'installed'
+        for name in ('instalado.json', 'fonte.json'):
+            (self.root / 'Src' / name).unlink(missing_ok=True)
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'outdated')
+
+    def test_any_tool_offers_update_when_its_version_changes(self):
+        # vale para qualquer ferramenta (não só as do GitHub): um arquivo normal também fica 'outdated'
+        from tool_installer import tool_status
+        data = self.manifest(tool('Bin', [self.serve('Bin', b'binario-v1', action='copy', to='tool.exe')], present='Bin/tool.exe'))
+        Installer(self.root, data).run(['Bin'])
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'installed')
+        # o catálogo passa a ter outra versão (novo SHA): com registo, fica 'Atualização disponível'
+        data['tools'][0]['steps'][0] = self.serve('Bin', b'binario-v2', action='copy', to='tool.exe')
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'outdated')
+        # mas um binário posto por via antiga, SEM registo nenhum, não chateia com download: fica 'installed'
+        for name in ('instalado.json', 'instalacao.json', 'fonte.json'):
+            (self.root / 'Bin' / name).unlink(missing_ok=True)
+        self.assertEqual(tool_status(self.root, data['tools'][0]), 'installed')
+
     def test_wrong_hash_is_rejected_and_previous_install_survives(self):
         Installer(self.root, self.data).run(['Alpha'])
         newer = make_zip({'bin/tool.exe': b'versao nova'})
