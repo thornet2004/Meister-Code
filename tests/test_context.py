@@ -383,6 +383,10 @@ class ContextTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'win32', 'a leitura da área de transferência é só do Windows')
     def test_clipboard_text_returns_text_for_right_click_paste(self):
         result = self.app.clipboard_text()
+        # Com o Windows bloqueado (ou noutra sessão) ninguém consegue abrir a área de transferência, nem o PowerShell:
+        # é o estado do PC, não um defeito da app (visto a 30/12/2026, com o user fora do PC).
+        if not result['ok'] and 'ocupada' in str(result.get('error')):
+            self.skipTest('a área de transferência do Windows não está acessível agora (PC bloqueado?)')
         self.assertTrue(result['ok'], result.get('error'))
         self.assertIsInstance(result['text'], str, 'sem texto na área de transferência devolve cadeia vazia')
 

@@ -492,8 +492,39 @@ class ChatApi:
 
             stopper = _Stopper()
 
+            # Afirmação sem suporte (0.7.92): enquanto neste pedido não houver nenhuma ferramenta com sucesso, o texto segue frase
+            # a frase e, à primeira que afirme trabalho feito («Está feito», «Encontrei…»), o resto dessa resposta fica retido.
+            # Se a resposta acabar descartada (ver unbacked_claims), nunca chega ao ecrã nem à voz; senão, é entregue inteira.
+            # Antes disto a voz já tinha dito a frase falsa quando a trava a descartava.
+            gate = dict(held='', kept=[], shut=False)
+
+            def release(deliver=True):
+                text = gate['held'] + ''.join(gate['kept'])
+                gate.update(held='', kept=[], shut=False)
+                if deliver and text:
+                    on_delta(text)
+
+            def gated(text):
+                if unbacked_nudged or not agent_ctx.get('on') or not tools or unbacked_claims.backed(steps):
+                    release()
+                    on_delta(text)
+                    return
+                if gate['shut']:
+                    gate['kept'].append(text)
+                    return
+                gate['held'] += text
+                while True:
+                    sentence = re.match(r'[\s\S]*?(?:[.!?…:;](?=\s)|\n)', gate['held'])
+                    if not sentence:
+                        break
+                    if unbacked_claims.claims(sentence.group(0)):
+                        gate['shut'] = True
+                        return
+                    gate['held'] = gate['held'][sentence.end():]
+                    on_delta(sentence.group(0))
+
             def watched(text):
-                on_delta(text)
+                gated(text)
                 if len(text) - text_seen[0] >= 400 or len(text) < text_seen[0]:
                     text_seen[0] = len(text)
                     if execution_limits.repeated_tail(text):
@@ -556,6 +587,7 @@ class ChatApi:
                     estimated = max(1, _context_tokens(outgoing(), tools))
                     text_loop.clear()
                     text_seen[0] = 0
+                    release()   # o que ficou retido de uma ronda anterior que não foi descartada
                     try:
                         res = chat_adapter(provider, model, outgoing(), tools, {"_on_delta": watched, "_cancel": stopper, **quick})
                     except Exception as exc:  # noqa: BLE001
@@ -707,6 +739,8 @@ class ChatApi:
                             stall_nudges += 1
                             if (echoed or (unbacked and not claimed)) and parts and parts[-1] == res.get('content'):
                                 parts.pop()   # a cópia dos registos não é resposta: não fica na conversa
+                                if unbacked and not echoed:
+                                    release(deliver=False)   # e o que ficou retido dela não se mostra nem se diz
                             model_messages.append(dict(role='assistant', content='(resposta sem conteúdo útil)' if echoed else reply))
                             if echoed:
                                 nudge = ('A tua última resposta copiou registos de ferramentas de turnos anteriores em vez de trabalhar; foi descartada. Nunca escrevas linhas '
@@ -944,6 +978,7 @@ class ChatApi:
                         "As ações executadas estão registadas abaixo; a tarefa pode precisar de continuação."
                     )
             finally:
+                release()
                 flush()
                 self._stream_js("window.endStream && window.endStream()")
                 self._remote('stream_end')

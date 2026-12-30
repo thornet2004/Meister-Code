@@ -210,6 +210,45 @@ class FolderTests(unittest.TestCase):
         self.assertNotIn("Está feita", answer.get("text", ""), "a afirmação falsa não fica na conversa")
         self.assertIn("Não consegui", answer.get("text", ""))
 
+    def streamed(self, rounds, request):
+        """Corre um pedido com um modelo falso que envia cada resposta aos bocados; devolve o texto que chegou ao ecrã e à voz."""
+        self.fake_model()
+        shown, calls = [], []
+        def adapter(provider, model, messages, tools, params):
+            calls.append(1)
+            text = rounds[min(len(calls), len(rounds)) - 1]
+            for i in range(0, len(text), 7):
+                params["_on_delta"](text[i:i + 7])
+            return {"content": text, "tool_calls": []}
+        def screen(js):
+            if "appendStream(" in js:
+                shown.append(json.loads(js[js.index("appendStream(") + 13:js.rindex(")")]))
+        with patch("providers.get_chat_adapter", return_value=adapter), patch.object(self.app, "_stream_js", side_effect=screen):
+            self.assertTrue(self.app.chat(request)["ok"])
+        return "".join(shown), len(calls)
+
+    def test_discarded_claim_never_reaches_the_screen_or_the_voice(self):
+        """A resposta descartada chegava inteira ao ecrã e a voz já a tinha dito. Agora fica retida a partir da frase que
+        afirma trabalho feito; o que vem antes («Claro!») passa, e a resposta seguinte passa inteira."""
+        shown, calls = self.streamed(["Claro! Está feita. O pino está assinalado na janela.", "Não consegui assinalar: não tenho essa ferramenta."], "assinala o pino 2")
+        self.assertEqual(calls, 2)
+        self.assertNotIn("Está feita", shown)
+        self.assertNotIn("assinalado", shown)
+        self.assertIn("Claro!", shown)
+        self.assertIn("Não consegui assinalar: não tenho essa ferramenta.", shown)
+
+    def test_ordinary_answer_reaches_the_screen_whole(self):
+        text = "Sim, estou a ouvir-te bem. Hoje é quarta-feira e não há nada pendente"
+        shown, calls = self.streamed([text], "estás a ouvir-me?")
+        self.assertEqual((shown, calls), (text, 1), "sem afirmação de trabalho feito nada se perde, nem a última frase sem ponto final")
+
+    def test_claim_kept_after_two_warnings_is_still_delivered(self):
+        """A trava só descarta uma vez por pedido: se o modelo insistir, a resposta fica e tem de aparecer inteira."""
+        text = "Está feita. O pino está assinalado."
+        shown, calls = self.streamed([text, text], "assinala o pino 2")
+        self.assertEqual(calls, 2)
+        self.assertEqual(shown, text, "a segunda fica na conversa, por isso mostra-se; a primeira não")
+
     def test_only_action_claims_without_backing_count(self):
         import unbacked_claims
         for text in ("Está feita. O pino está assinalado.", "Encontrei. Está no conector J4.", "Marquei o L24 a amarelo.", "O ficheiro está gravado."):

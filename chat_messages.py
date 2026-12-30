@@ -41,6 +41,9 @@ COMPACT_PROMPT_CHARS = 12000
 HISTORY_WINDOW_MSGS = 40   # nº de mensagens recentes enviadas na íntegra
 VOICE_WINDOW_MSGS = 6      # na conversa por voz, só as últimas trocas (prompt pequeno = rig rápida)
 VOICE_WINDOW_STEP = 8      # …e a janela avança de 8 em 8 mensagens, não a cada pergunta (ver _build_model_messages)
+HISTORY_WINDOW_STEP = 10   # fora da voz a janela também avança em blocos, pela mesma razão
+STEPS_RECENT_MSGS = 10     # mensagens recentes que levam os passos do agente…
+STEPS_STEP = 10            # …contadas em blocos (os mesmos da janela), para as anteriores não mudarem a cada pedido
 VISION_RECENT_MSGS = 6     # só estas (as mais recentes) incluem imagens reais
 RECAP_MAX_CHARS = 3000     # tamanho do resumo local das mensagens antigas
 
@@ -462,6 +465,16 @@ def _data_url(path: str) -> str | None:
     return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
 
 
+_WEEKDAYS = ('segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo')
+_MONTHS = ('janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro')
+
+
+def _today(now: datetime | None = None) -> str:
+    """O dia de hoje por extenso, para o modelo não o inventar (ele não tem relógio)."""
+    now = now or datetime.now()
+    return '%s, %d de %s de %d' % (_WEEKDAYS[now.weekday()], now.day, _MONTHS[now.month - 1], now.year)
+
+
 def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools=None, include_image_data: bool = True) -> list[dict]:
     """Constrói o array de mensagens no formato OpenAI a partir da conversa.
 
@@ -489,6 +502,8 @@ def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools
     if persona:system += '\n\nPersonalidade escolhida pelo utilizador: ' + persona + _PERSONALITY_RULE
     if agent_ctx and agent_ctx.get('voice'):system += _VOICE_SYSTEM
     if agent_ctx and not agent_ctx.get('on'):system += _AGENT_OFF.get(agent_ctx.get('off_reason'), '')
+    # No fim e só o dia (sem horas): muda uma vez por dia, por isso não estraga a cache de prompt do servidor.
+    system += '\n\nData de hoje: ' + _today() + '.'
     msgs: list[dict] = [{"role": "system", "content": system}]
     if agent_ctx:
         context='\n\n'.join(agent_ctx.get(k,'') for k in ('_continuity','_code_context') if agent_ctx.get(k))
@@ -506,7 +521,9 @@ def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools
     # Em voz a janela não desliza a cada pergunta: avança em blocos. Se deslizasse, o resumo do início mudava em todos os
     # pedidos e a rig relia o resumo e as últimas trocas de cada vez (medido a 30/12/2026: ~560 tokens, 3,5 s, em vez de
     # ~20). Assim o que já foi enviado fica igual durante quatro perguntas e só a pergunta nova é processada.
-    start = ((n - window) // VOICE_WINDOW_STEP) * VOICE_WINDOW_STEP if voice else n - window
+    # Fora da voz é igual (desde a 0.7.92): depois das 40 mensagens a janela deslizava a cada pedido e o servidor relia tudo.
+    step = VOICE_WINDOW_STEP if voice else HISTORY_WINDOW_STEP
+    start = ((n - window) // step) * step
     if start > 0:
         older = conv[:start]
         recent = conv[start:]
@@ -523,9 +540,12 @@ def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools
         recent = conv
 
     total = len(recent)
+    # Os passos do agente vão nas últimas 10 a 19 mensagens: a fronteira conta-se na conversa inteira e em blocos de 10,
+    # para uma mensagem já enviada com passos não os perder logo no pedido seguinte (o que obrigava a reler as últimas 10).
+    steps_from = max(0, (n - STEPS_RECENT_MSGS) // STEPS_STEP * STEPS_STEP) - (n - total)
     for idx, m in enumerate(recent):
         allow_images = (total - idx) <= VISION_RECENT_MSGS
-        built = _msg_for_model(m, allow_images, include_steps=(not voice) and (total - idx) <= 10, include_image_data=include_image_data)
+        built = _msg_for_model(m, allow_images, include_steps=(not voice) and idx >= steps_from, include_image_data=include_image_data)
         if built is not None:
             msgs.append(built)
             if m.get('role')=='assistant' and allow_images:

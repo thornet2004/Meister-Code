@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import api
+import chat_messages
 import config
 import voice_input
 import voice_output
@@ -279,6 +280,33 @@ class BridgeTests(Base):
         self.assertLessEqual(len(sent), 16, 'a janela continua pequena: no máximo o resumo e 13 mensagens')
         self.assertTrue(any('Resumo do início' in str(m.get('content')) for m in sent), 'o início da conversa segue em resumo')
         self.assertIn('pergunta 15', str(sent[-2]['content']))
+
+    def test_written_history_keeps_what_was_already_sent(self):
+        """Fora da voz é o mesmo: numa conversa longa, e com passos do agente, o pedido novo começa pelo anterior inteiro
+        na maior parte das vezes. Antes, a janela deslizava a cada pergunta depois das 40 mensagens e os passos saíam da
+        mensagem que passava a ser a 11.ª a contar do fim, por isso o servidor relia tudo em todos os pedidos."""
+        step = dict(kind='shell', title='dir', detail='lista', output='ficheiros', ok=True)
+        conv, sent, kept = [], [], 0
+        for turn in range(1, 41):
+            conv.append(dict(role='user', text='pergunta %d' % turn))
+            now = api._build_model_messages(conv, dict(on=True), [])
+            if sent and now[:len(sent) - 1] == sent[:-1]:kept += 1
+            sent = now + [None]
+            conv.append(dict(role='assistant', text='resposta %d' % turn, steps=[dict(step, title='dir %d' % turn)]))
+        self.assertGreaterEqual(kept, 28, 'em 39 perguntas seguidas, pelo menos 28 aproveitam o pedido anterior inteiro')
+        self.assertLessEqual(len(now), 53, 'a janela não cresce: no máximo 49 mensagens e o resumo')
+        self.assertTrue(any('Resumo do início' in str(m.get('content')) for m in now))
+        self.assertIn('dir 39', str(now), 'os passos das respostas recentes continuam a ir')
+        self.assertNotIn('dir 30', str(now), 'os das antigas não')
+
+    def test_model_is_told_the_date_once_a_day(self):
+        """O modelo não tem relógio: sem isto inventava o dia. Vai só a data, sem horas, para o pedido não mudar a cada minuto."""
+        from datetime import datetime
+        self.assertEqual(chat_messages._today(datetime(2026, 12, 30, 23, 59)), 'quarta-feira, 30 de dezembro de 2026')
+        self.assertEqual(chat_messages._today(datetime(2027, 3, 1, 0, 0)), 'segunda-feira, 1 de março de 2027')
+        for ctx in (None, dict(voice=True), dict(on=True)):
+            system = api._build_model_messages([dict(role='user', text='que dia é hoje?')], ctx, [])[0]['content']
+            self.assertTrue(system.endswith('Data de hoje: ' + chat_messages._today() + '.'), ctx)
 
 
 if __name__ == '__main__':
