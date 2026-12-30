@@ -12,6 +12,8 @@
   let upstream = {};       // o que o GitHub disse de cada ferramenta (só depois de «Procurar atualizações»)
   let upstreamNote = '';
   let checking = false;
+  let upstreamLimit = '';
+  let upstreamRows = null;  // as linhas da última procura, para refazer o resumo depois de instalar
   const LABELS = { installed: 'Instalada', missing: 'Por instalar', partial: 'Incompleta', outdated: 'Atualização disponível', pending: 'Não automática' };
   const RESULT = { installed: 'instalada agora', already: 'já estava instalada', failed: 'falhou', cancelled: 'cancelada', pending: 'não automática' };
 
@@ -102,7 +104,7 @@
     if (tool.updated_to && !(seen && seen.estado === 'nova' && seen.nova !== tool.updated_to)) {
       const applied = tool.status === 'installed';
       const row = node('p', (applied ? 'Atualizada a partir da origem: ' : 'Atualização preparada a partir da origem: ') + (tool.updated_from || 'versão do catálogo') + ' → ' + tool.updated_to +
-        (applied ? '. ' : '. Falta instalar. '), 'hint tool-upstream');
+        (applied ? '. ' : '. Falta instalar: carrega em «Procurar e instalar atualizações». '), 'hint tool-upstream');
       const undo = node('button', 'Voltar à versão do catálogo', 'btn ghost small');
       undo.disabled = busy;
       undo.onclick = async () => { await act(() => checked('discard_tool_update', tool.key)); };
@@ -127,25 +129,13 @@
         chosen[pick.passo] = select;
         row.append(node('span', 'O ficheiro ' + pick.ficheiro + ' mudou de nome; o novo é: '), select, ' ');
       }
-      const go = node('button', picks.length ? 'Preparar com este ficheiro' : 'Preparar atualização', 'btn ghost small');
+      const go = node('button', picks.length ? 'Atualizar com este ficheiro' : 'Atualizar', 'btn ghost small');
       go.disabled = busy;
-      go.onclick = () => {
-        if (!runsAccepted([seen])) return;
-        prepare([tool.key], picks.length ? {[tool.key]: Object.fromEntries(Object.entries(chosen).map(([step, select]) => [step, select.value]))} : null);
-      };
+      go.onclick = () => update([tool.key], picks.length ? {[tool.key]: Object.fromEntries(Object.entries(chosen).map(([step, select]) => [step, select.value]))} : null);
       row.append(go);
       if ((seen.corre || []).length) row.append(node('span', ' Corre programas sobre o código novo: ' + seen.corre.join(', ') + '.'));
     } else row.append(node('span', 'Não se atualiza por aqui: ' + seen.motivo + '.'));
     card.append(row);
-  }
-
-  // Atualizações cuja instalação corre programas (npm, pip, instaladores) sobre código que ninguém reviu: pede-se confirmação.
-  function runsAccepted(rows) {
-    const risky = rows.filter((row) => (row.corre || []).length);
-    if (!risky.length) return true;
-    return window.confirm('A instalação destas atualizações corre programas sobre código novo que não foi revisto:\n\n' +
-      risky.map((row) => row.name + ' — ' + row.corre.join(', ')).join('\n') +
-      '\n\nSe a instalação falhar, usa «Voltar à versão do catálogo» e instala de novo.\n\nPreparar mesmo assim?');
   }
 
   async function act(work) {
@@ -165,7 +155,7 @@
     const pick = open.filter((row) => !row.pode && (row.escolher || []).length);
     const rest = open.length - ready.length - pick.length;
     const failed = rows.filter((row) => row.estado === 'erro').length;
-    const parts = [ready.length ? `${ready.length} com versão nova por atualizar` : 'Nada para atualizar aqui'];
+    const parts = [ready.length ? `${ready.length} com versão nova por atualizar` : 'Está tudo em dia'];
     if (pick.length) parts.push(`${pick.length} a pedir que escolhas o ficheiro`);
     if (waiting.length) parts.push(`${waiting.length} preparadas, falta instalar`);
     if (done.length) parts.push(`${done.length} já atualizadas por aqui`);
@@ -182,22 +172,41 @@
       const found = await checked('check_tool_updates');
       upstream = Object.fromEntries((found.tools || []).map((row) => [row.key, row]));
       data = await checked('get_tool_updates');   // o estado de agora: o resumo compara com o que está instalado
-      upstreamNote = upstreamSummary(found.tools || []) + (found.limite ? ' · o GitHub limitou as consultas: põe o token do GitHub ou tenta daqui a uma hora' : '');
+      upstreamRows = found.tools || [];
+      upstreamLimit = found.limite ? ' · o GitHub limitou as consultas: põe o token do GitHub ou tenta daqui a uma hora' : '';
+      upstreamNote = upstreamSummary(upstreamRows) + upstreamLimit;
+      // o que tem versão nova e se pode atualizar aqui segue logo para instalação, sem mais perguntas
+      const tools = Object.fromEntries((data.tools || []).map((tool) => [tool.key, tool]));
+      const ready = upstreamRows.filter((row) => row.estado === 'nova' && row.pode && tools[row.key] && tools[row.key].updated_to !== row.nova).map((row) => row.key);
+      const waiting = (data.tools || []).some((tool) => tool.updated_to && tool.status !== 'installed');
+      if ((ready.length || waiting) && !running()) { checking = false; await update(ready); return; }
     } catch (error) { upstreamNote = 'Não consegui procurar atualizações: ' + (error && error.message ? error.message : error); }
     checking = false;
     await refresh();
   }
 
-  async function prepare(keys, choices) {
-    upstreamNote = 'A preparar ' + keys.length + (keys.length === 1 ? ' atualização' : ' atualizações') + ' (a fixar o SHA-256 da versão nova)…';
-    summary();
+  // Atualiza de uma vez: fixa a versão nova de cada ferramenta e lança a instalação das que ficaram preparadas.
+  async function update(keys, choices) {
+    let failed = '';
     try {
-      const done = await checked('prepare_tool_updates', keys, choices || null);
-      for (const key of done.preparadas || []) selected.add(key);
-      const failed = done.falhadas || [];
-      upstreamNote = `${(done.preparadas || []).length} preparadas — carrega em «Instalar selecionadas» para as atualizar` +
-        (failed.length ? ' · falharam: ' + failed.map((row) => row.key + ' (' + row.error + ')').join('; ') : '');
-    } catch (error) { upstreamNote = 'Erro ao preparar: ' + (error && error.message ? error.message : error); }
+      if (keys.length) {
+        upstreamNote = 'A atualizar ' + keys.length + (keys.length === 1 ? ' ferramenta' : ' ferramentas') + ': a fixar a versão nova…';
+        summary();
+        const done = await checked('prepare_tool_updates', keys, choices || null);
+        if ((done.falhadas || []).length) failed = ' · não consegui preparar: ' + done.falhadas.map((row) => row.key + ' (' + row.error + ')').join('; ');
+      }
+      data = await checked('get_tool_updates');
+      const install = (data.tools || []).filter((tool) => tool.updated_to && tool.automatic && tool.status !== 'installed').map((tool) => tool.key);
+      if (install.length && !running()) {
+        const result = await checked('start_tool_updates', install);
+        data.job = result.job;
+        upstreamNote = 'A instalar ' + install.length + (install.length === 1 ? ' atualização' : ' atualizações') + '…' + failed;
+        render();
+        watch();
+        return;
+      }
+      upstreamNote = (upstreamRows ? upstreamSummary(upstreamRows) : '') + failed;
+    } catch (error) { upstreamNote = 'Erro ao atualizar: ' + (error && error.message ? error.message : error); }
     await refresh();
   }
 
@@ -212,13 +221,6 @@
     const note = $id('tool-updates-upstream');
     note.textContent = upstreamNote;
     note.classList.toggle('hidden', !upstreamNote);
-    // em bloco só vão as que não correm programas sobre código novo; essas preparam-se uma a uma, com confirmação
-    const ready = tools.filter((tool) => upstream[tool.key] && upstream[tool.key].estado === 'nova' && upstream[tool.key].nova !== tool.updated_to && upstream[tool.key].pode && !(upstream[tool.key].corre || []).length);
-    const all = $id('tool-updates-prepare');
-    all.classList.toggle('hidden', !ready.length);
-    all.disabled = busy;
-    all.textContent = 'Preparar as ' + ready.length + ' atualizações';
-    all.onclick = () => prepare(ready.map((tool) => tool.key));
     $id('tool-updates-check').disabled = busy || checking;
     $id('tool-updates-start').disabled = busy || !chosen.length;
     $id('tool-updates-select').disabled = busy;
@@ -226,9 +228,13 @@
     const progress = $id('tool-updates-progress');
     const job = data.job;
     progress.classList.toggle('hidden', job.state === 'idle');
-    $id('tool-updates-message').textContent = job.message || '';
-    $id('tool-updates-bar').style.width = (job.total_bytes ? Math.min(100, (job.done_bytes / job.total_bytes) * 100) : busy ? 5 : 100) + '%';
-    progress.classList.toggle('failed', job.state === 'failed');
+    // acabada a instalação a barra enche-se e diz-se claramente que terminou (antes ficava a meio, a parecer parada)
+    const ended = {done: 'Concluído', failed: 'Terminou com erros', cancelled: 'Cancelado'}[job.state];
+    const errors = (job.results || []).filter((row) => row.status === 'failed').length;
+    $id('tool-updates-message').textContent = ended ? (job.state === 'done' && errors ? 'Concluído com erros' : ended) + (job.message && job.message !== 'Cancelado.' ? ' — ' + job.message : '') : job.message || '';
+    $id('tool-updates-bar').style.width = (busy ? (job.total_bytes ? Math.min(100, (job.done_bytes / job.total_bytes) * 100) : 5) : 100) + '%';
+    progress.classList.toggle('failed', job.state === 'failed' || (job.state === 'done' && errors > 0));
+    progress.classList.toggle('done', job.state === 'done' && !errors);
   }
 
   async function refresh() {
@@ -247,7 +253,10 @@
         if (!running()) {
           clearInterval(timer);
           timer = null;
-          if (was) setStatusMessage('Ferramentas: ' + (data.job.message || 'concluído.'));
+          if (was) {
+            setStatusMessage('Ferramentas: ' + (data.job.message || 'concluído.'));
+            if (upstreamRows) { upstreamNote = upstreamSummary(upstreamRows) + upstreamLimit; summary(); }   // o que ainda há por atualizar, depois de instalar
+          }
         }
       } catch (error) {
         clearInterval(timer);

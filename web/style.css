@@ -694,6 +694,9 @@ select { cursor: pointer; }
 .tool-updates-track { height: 6px; background: var(--bg-input); border: 1px solid var(--border-soft); border-radius: 4px; overflow: hidden; }
 .tool-updates-track span { display:block; height:100%; width:0; background: var(--accent, #a6dfbd); transition: width .3s; }
 .tool-updates-progress.failed .tool-updates-track span { background:#ff6b6b; }
+.tool-updates-progress.done .tool-updates-track span { background:var(--ok); }
+.tool-updates-progress.done p { color:var(--ok); font-weight:600; }
+.tool-updates-progress.failed p { color:#ff6b6b; font-weight:600; }
 .tool-updates-progress p { margin: 6px 0 0; font-size: 12px; color: var(--text-dim); }
 #tool-updates-list h4 { margin: 10px 0 0; font-size: 12.5px; color: var(--text-dim); }
 .tool-update-description { margin:4px 0 6px; }

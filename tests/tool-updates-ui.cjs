@@ -82,7 +82,16 @@ const assert = require('node:assert/strict'), path = require('node:path'), {path
     await page.waitForFunction(() => document.querySelector('#tool-updates-cancel').classList.contains('hidden') && document.querySelector('[data-tool-key="Nova"] .badge').textContent === 'Instalada');
     assert.match(await page.textContent('[data-tool-key="Falta"] .notice.warn'), /falhou — SHA-256 diferente do registado/);
     assert.match(await page.textContent('[data-tool-key="Nova"] .tool-update-result'), /instalada agora — Instalada/);
-    assert.match(await page.textContent('#tool-updates-message'), /1 com erro/);
+    assert.match(await page.textContent('#tool-updates-message'), /^Concluído com erros — 1 instalada\(s\).* 1 com erro\.$/);
+    assert.equal(await page.$eval('#tool-updates-progress', (n) => n.classList.contains('failed')), true);
+    // acabou sem erros com menos bytes do que o previsto (ferramentas que já estavam): a barra enche-se e diz que concluiu
+    await page.evaluate(() => { window.updates.job = {state: 'done', current: '', message: '4 instalada(s), 2 já estava(m), 0 por fazer à mão, 0 com erro.', done_bytes: 1048576, total_bytes: 4 * 1048576, results: []}; });
+    await page.click('#tool-updates-close');
+    if (!(await page.isVisible('#tools-update'))) await page.click('#btn-tools');
+    await page.click('#tools-update');
+    await page.waitForFunction(() => /^Concluído — 4 instalada/.test(document.querySelector('#tool-updates-message').textContent));
+    assert.equal(await page.$eval('#tool-updates-bar', (n) => n.style.width), '100%', 'a barra não fica a meio');
+    assert.deepEqual(await page.$eval('#tool-updates-progress', (n) => [n.classList.contains('done'), n.classList.contains('failed')]), [true, false]);
     assert.equal(await page.isDisabled('[data-tool-key="Nova"] input'), true);
     // recusa da ponte aparece como erro
     await page.evaluate(() => { window.updates.refuse = true; });
