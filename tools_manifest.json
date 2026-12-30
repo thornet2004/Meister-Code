@@ -2352,6 +2352,36 @@
    ]
   },
   {
+   "key": "SpeakerID",
+   "name": "Reconhecer a minha voz (local)",
+   "description": "Modelo pequeno que distingue vozes. Serve para a conversa por voz responder só a ti e ignorar outras pessoas a falar na sala, sem o áudio sair do computador.",
+   "group": "A",
+   "repo": "https://github.com/modelscope/3D-Speaker",
+   "version": "campplus zh_en 16k common_advanced",
+   "license": "Apache-2.0 (segundo o projeto 3D-Speaker; ficheiro ONNX exportado pelo projeto sherpa-onnx)",
+   "installed_mb": 28,
+   "requires": [
+    "CorePackages"
+   ],
+   "note": "Modelo CAM++ do projeto 3D-Speaker, na versão ONNX publicada pelo sherpa-onnx (k2-fsa) no GitHub. Corre no processador com o onnxruntime do núcleo das ferramentas. Ensina-se a voz em Configurações → Aparência → «Ensinar a minha voz». Não é uma proteção: serve para o agente não se baralhar com outras vozes.",
+   "present": "SpeakerID/models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+   "automatic": true,
+   "pending": "",
+   "direct": true,
+   "steps": [
+    {
+     "what": "modelo de impressão de voz CAM++ (3D-Speaker)",
+     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+     "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+     "bytes": 28281165,
+     "publisher_digest": true,
+     "action": "copy",
+     "file": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+     "to": "models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+    }
+   ]
+  },
+  {
    "key": "Clangd",
    "name": "clangd (C/C++ · LSP)",
    "description": "Servidor de linguagem para C e C++. Serve para a app mostrar erros e avisos nos ficheiros .c/.cpp/.h e para o agente os consultar com lsp_diagnosticos.",

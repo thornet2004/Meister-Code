@@ -500,6 +500,20 @@ select { cursor: pointer; }
 .settings-section { display: flex; flex-direction: column; gap: 11px; }
 .settings-section > .field { margin-bottom: 0; }
 .settings-section .hint { margin: 0 0 2px; }
+.prefs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.prefs-grid .field { margin-bottom: 0; min-width: 0; }
+.prefs-sub { margin: 6px 0 0; font-size: 12.5px; font-weight: 600; color: var(--text-dim); }
+.owner-voice { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-elev-2); }
+.owner-voice-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.owner-voice-row .check { margin: 0; margin-right: auto; align-items: center; }
+.owner-voice-row .check input { margin-top: 0; }
+.owner-voice-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.owner-voice-level { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+.owner-voice-level select { width: auto; padding: 7px 10px; font-size: 13px; }
+.owner-voice-level input { padding: 7px 10px; font-size: 13px; width: 150px; }
+.owner-voice-level input[type="number"] { width: 72px; }
+.owner-voice-level input:disabled { opacity: .5; }
+.owner-voice .hint:empty { display: none; }
 
 /* ---------- Criar / apagar projeto ---------- */
 .path-row { display: flex; gap: 8px; align-items: center; }

@@ -6,14 +6,14 @@ O pacote de distribuição não leva as ferramentas; a app instala-as a partir d
 
 ## Resumo
 
-- 56 entradas (núcleo incluído), cerca de 10610 MB depois de instaladas e 2693 MB de downloads.
-- **55 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
+- 57 entradas (núcleo incluído), cerca de 10638 MB depois de instaladas e 2720 MB de downloads.
+- **56 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
 - Todas têm o repositório ou a origem indicados. Nem todos os downloads vêm do GitHub: cada endereço está escrito por extenso.
 
 | Grupo | O que é | Entradas | Instaladas ocupam |
 |---|---|---|---|
 | N | Núcleo partilhado: é instalado primeiro, as ferramentas dependem dele | 5 | 1200 MB |
-| A | Arquivo portátil com SHA-256 fixo | 20 | 5413 MB |
+| A | Arquivo portátil com SHA-256 fixo | 21 | 5441 MB |
 | B | Binário do site oficial do projeto (o repositório está no GitHub, o download não) | 8 | 2162 MB |
 | C | Só código-fonte de um commit fixo do GitHub (não é um executável instalado) | 5 | 468 MB |
 | D | Pacote Python no ambiente partilhado (PyPI) | 9 | 837 MB |
@@ -256,6 +256,19 @@ Voz portuguesa a correr no teu PC. Serve para a conversa por voz: a app lê as r
 - Download — configuração da voz «miro» (< 1 MB): <https://huggingface.co/OpenVoiceOS/pipertts_pt-PT_miro/resolve/4ac57b67764d78838a084fd16a78504244ee26fe/miro_pt-PT.onnx.json>  
   SHA-256 `1cea0bbfbfe24c7a69f7029e921b4a6c9ede9527516e716a49612d10c63993d4` (do ficheiro descarregado; sem confirmação do editor)
 - Nota: Pacote Python piper-tts do PyPI (só CPU), desempacotado na pasta da ferramenta e corrido com o Python das ferramentas, e duas vozes de Portugal: «miro» (masculina, do OpenVoiceOS no Hugging Face; licença só para uso não comercial) e «tugão» (do repositório de vozes do Piper). A voz escolhe-se em Configurações → Aparência. Outra voz .onnx (com o seu .onnx.json) pode ser posta na pasta voices.
+
+### Reconhecer a minha voz (local)
+
+Modelo pequeno que distingue vozes. Serve para a conversa por voz responder só a ti e ignorar outras pessoas a falar na sala, sem o áudio sair do computador.
+
+- Pasta: `Ferramentas/SpeakerID` · instalada ocupa: 28 MB · versão: campplus zh_en 16k common_advanced
+- Origem: <https://github.com/modelscope/3D-Speaker>
+- Instalação pela app: **automática**
+- Licença: Apache-2.0 (segundo o projeto 3D-Speaker; ficheiro ONNX exportado pelo projeto sherpa-onnx)
+- Depende de: CorePackages
+- Download — modelo de impressão de voz CAM++ (3D-Speaker) (27 MB): <https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx>  
+  SHA-256 `53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b` (confirmado pelo editor)
+- Nota: Modelo CAM++ do projeto 3D-Speaker, na versão ONNX publicada pelo sherpa-onnx (k2-fsa) no GitHub. Corre no processador com o onnxruntime do núcleo das ferramentas. Ensina-se a voz em Configurações → Aparência → «Ensinar a minha voz». Não é uma proteção: serve para o agente não se baralhar com outras vozes.
 
 ### clangd (C/C++ · LSP)
 

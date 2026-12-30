@@ -161,6 +161,11 @@ function bindEvents() {
       if (!result.ok) { showError(result.error); return; }
       field.value = result.preferences?.agent_name ?? field.value.trim();
       state.preferences = result.preferences || state.preferences; }; }
+  { const box = $("#voice-use-name");
+    if (box) box.onchange = async () => {
+      const result = await call("set_preference", "voice_use_name", box.checked);
+      if (!result.ok) { showError(result.error); box.checked = state.preferences?.voice_use_name !== false; return; }
+      applyState(result); }; }
   { const field = $("#voice-listen-input");
     if (field) field.onchange = async () => {
       const result = await call("set_preference", "voice_listen_seconds", parseInt(field.value, 10));
@@ -443,7 +448,11 @@ function applyTheme() {
   if (autoCompact) autoCompact.checked = !!preferences.auto_compact;
   const agentName = $("#agent-name-input");
   if (agentName && document.activeElement !== agentName) agentName.value = preferences.agent_name || "";
+  const useName = $("#voice-use-name"), nameOn = preferences.voice_use_name !== false;
+  if (useName) useName.checked = nameOn;
+  if (agentName) agentName.disabled = !nameOn;
   const voiceListen = $("#voice-listen-input");
+  if (voiceListen) voiceListen.disabled = !nameOn;
   if (voiceListen && document.activeElement !== voiceListen) voiceListen.value = preferences.voice_listen_seconds || 8;
   // Largura do painel do browser guardada nas preferências (não se mexe a meio de um arrasto).
   if (preferences.browser_width >= 300 && !document.body.classList.contains("resizing"))

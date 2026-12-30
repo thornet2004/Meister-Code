@@ -40,6 +40,7 @@ COMPACT_PROMPT_CHARS = 12000
 # Memória enviada ao modelo (para não estourar a janela de contexto)
 HISTORY_WINDOW_MSGS = 40   # nº de mensagens recentes enviadas na íntegra
 VOICE_WINDOW_MSGS = 6      # na conversa por voz, só as últimas trocas (prompt pequeno = rig rápida)
+VOICE_WINDOW_STEP = 8      # …e a janela avança de 8 em 8 mensagens, não a cada pergunta (ver _build_model_messages)
 VISION_RECENT_MSGS = 6     # só estas (as mais recentes) incluem imagens reais
 RECAP_MAX_CHARS = 3000     # tamanho do resumo local das mensagens antigas
 
@@ -502,9 +503,13 @@ def _build_model_messages(conv: list[dict], agent_ctx: dict | None = None, tools
     voice = bool(agent_ctx and agent_ctx.get('voice'))
     window = VOICE_WINDOW_MSGS if voice else HISTORY_WINDOW_MSGS
     n = len(conv)
-    if n > window:
-        older = conv[: n - window]
-        recent = conv[n - window:]
+    # Em voz a janela não desliza a cada pergunta: avança em blocos. Se deslizasse, o resumo do início mudava em todos os
+    # pedidos e a rig relia o resumo e as últimas trocas de cada vez (medido a 30/12/2026: ~560 tokens, 3,5 s, em vez de
+    # ~20). Assim o que já foi enviado fica igual durante quatro perguntas e só a pergunta nova é processada.
+    start = ((n - window) // VOICE_WINDOW_STEP) * VOICE_WINDOW_STEP if voice else n - window
+    if start > 0:
+        older = conv[:start]
+        recent = conv[start:]
         recap = _recap_text(older)
         if recap:
             msgs.append({

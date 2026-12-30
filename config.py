@@ -226,6 +226,11 @@ def default_config() -> dict:
             "agent_name": "",
             # Segundos que o agente fica à escuta depois de ser chamado pelo nome, à espera da pergunta.
             "voice_listen_seconds": 8,
+            # Usar o nome na conversa por voz; desligado, o nome fica guardado mas o agente responde sem ser chamado.
+            "voice_use_name": True,
+            # Conversa por voz: só responder a frases ditas pela voz do dono (ensinada em Configurações) e com que rigor.
+            "voice_owner_only": False,
+            "voice_owner_level": "normal",
             # Largura (px) do painel do browser integrado, definida a arrastar; 0 = a de origem.
             "browser_width": 0,
             "agent_profile": "build",
@@ -356,6 +361,10 @@ def load_config() -> dict:
         except (TypeError, ValueError):
             secs = 8
         cfg["preferences"]["voice_listen_seconds"] = min(30, max(2, secs))
+        cfg["preferences"]["voice_use_name"] = bool(cfg["preferences"].get("voice_use_name", True))
+        cfg["preferences"]["voice_owner_only"] = bool(cfg["preferences"].get("voice_owner_only", False))
+        if cfg["preferences"].get("voice_owner_level") not in ("tolerante", "normal", "exigente"):
+            cfg["preferences"]["voice_owner_level"] = "normal"
         try:
             width = int(cfg["preferences"].get("browser_width", 0))
         except (TypeError, ValueError):

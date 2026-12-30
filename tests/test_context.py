@@ -386,6 +386,13 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(result['ok'], result.get('error'))
         self.assertIsInstance(result['text'], str, 'sem texto na área de transferência devolve cadeia vazia')
 
+    def test_voice_name_can_be_switched_off_without_losing_it(self):
+        self.app.set_preference('agent_name', 'Zé')
+        self.assertTrue(self.app.get_state()['preferences']['voice_use_name'], 'por omissão o nome está em uso')
+        self.assertFalse(self.app.set_preference('voice_use_name', False)['preferences']['voice_use_name'])
+        self.assertEqual(self.app.get_state()['preferences']['agent_name'], 'Zé', 'desligar não apaga o nome')
+        self.assertTrue(self.app.set_preference('voice_use_name', True)['preferences']['voice_use_name'])
+
     def test_voice_listen_seconds_is_bounded(self):
         """Segundos de escuta depois da chamada pelo nome (pedido do user, 24/11/2026: a janela era curta demais)."""
         self.assertEqual(self.app.get_state()['preferences']['voice_listen_seconds'], 8, 'por omissão 8 segundos')

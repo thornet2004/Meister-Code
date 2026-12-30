@@ -291,7 +291,7 @@
 
         <section class="settings-section">
           <div class="panel-head"><h2>Aparência</h2></div>
-          <div class="field-row">
+          <div class="prefs-grid">
             <label class="field"><span>Tema</span>
               <select id="theme-select">
                 <option value="system">Seguir o sistema</option>
@@ -305,14 +305,6 @@
                 <option value="compact">Compacta</option>
               </select>
             </label>
-            <div class="field-row">
-              <label class="field"><span>Nome na conversa por voz</span>
-                <input id="agent-name-input" type="text" maxlength="40" placeholder="(responde a tudo)" title="Se puseres um nome, na conversa por voz o agente só responde quando o chamas por ele — por exemplo «Zé, verifica isto». Útil quando há mais gente a falar à volta." />
-              </label>
-              <label class="field narrow"><span>Escuta após o nome (s)</span>
-                <input id="voice-listen-input" type="number" min="2" max="30" step="1" placeholder="8" title="Depois de o chamares pelo nome, quanto tempo o agente fica à escuta à espera da pergunta. Dá-te tempo para parar entre o nome e a pergunta (por exemplo: «Zé…» [pausa] «…verifica isto»). Só vale quando há um nome definido." />
-              </label>
-            </div>
             <label class="field"><span>Personalidade das respostas</span>
               <select id="personality-select" title="O tom das respostas, em texto e em voz. Não muda o rigor nem o que o agente faz.">
                 <option value="neutra">Neutra</option>
@@ -322,7 +314,10 @@
                 <option value="profissional">Profissional</option>
               </select>
             </label>
-            <label class="field"><span>Voz (conversa por voz)</span>
+          </div>
+          <h3 class="prefs-sub">Conversa por voz</h3>
+          <div class="prefs-grid">
+            <label class="field"><span>Voz</span>
               <select id="voice-name-select" title="As vozes instaladas em Ferramentas/Piper/voices; ao mudares, ouves uma frase de exemplo"><option value="">(por instalar)</option></select>
             </label>
             <label class="field"><span>Tom da voz</span>
@@ -333,6 +328,33 @@
                 <option value="profunda">Profunda</option>
               </select>
             </label>
+          </div>
+          <div class="owner-voice" id="voice-name-box">
+            <div class="owner-voice-row">
+              <label class="check" title="Ligado: o agente só responde quando o chamas pelo nome («Zé, verifica isto», ou «Zé» e depois a pergunta). Desligado: responde ao que ouvir, sem teres de o chamar — o nome fica guardado para quando voltares a ligar."><input id="voice-use-name" type="checkbox" /> Só responder quando o chamo pelo nome</label>
+              <label class="owner-voice-level"><span>Nome</span>
+                <input id="agent-name-input" type="text" maxlength="40" placeholder="(sem nome)" title="Se puseres um nome, na conversa por voz o agente só responde quando o chamas por ele — por exemplo «Zé, verifica isto». Útil quando há mais gente a falar à volta." />
+              </label>
+              <label class="owner-voice-level"><span>Escuta após o nome (s)</span>
+                <input id="voice-listen-input" type="number" min="2" max="30" step="1" placeholder="8" title="Depois de o chamares pelo nome, quanto tempo o agente fica à escuta à espera da pergunta. Dá-te tempo para parar entre o nome e a pergunta (por exemplo: «Zé…» [pausa] «…verifica isto»). Só vale quando há um nome definido." />
+              </label>
+            </div>
+          </div>
+          <div class="owner-voice" id="owner-voice-box">
+            <div class="owner-voice-row">
+              <label class="check" title="Na conversa por voz, o agente só responde a frases ditas pela voz que lhe ensinaste; o que outras pessoas disserem é ignorado e não interrompe a resposta. Fica tudo no teu PC. Não é uma proteção: serve para o agente não se baralhar com outras vozes."><input id="owner-voice-only" type="checkbox" disabled /> Só responder à minha voz</label>
+              <label class="owner-voice-level"><span>Rigor</span>
+                <select id="owner-voice-level" title="Tolerante: aceita-te mais vezes, mas outra voz parecida pode passar. Exigente: o contrário.">
+                  <option value="tolerante">Tolerante</option>
+                  <option value="normal">Normal</option>
+                  <option value="exigente">Exigente</option>
+                </select>
+              </label>
+              <button id="btn-owner-voice-teach" class="btn" type="button" title="Grava uns 20 segundos a leres um texto em voz normal, para a app aprender a tua voz. A gravação não é guardada: fica só a impressão de voz (números).">🎙 Ensinar a minha voz</button>
+              <button id="btn-owner-voice-forget" class="btn ghost" type="button" hidden title="Apaga a impressão de voz guardada">Esquecer</button>
+            </div>
+            <p id="owner-voice-read" class="hint" hidden></p>
+            <p id="owner-voice-status" class="hint" aria-live="polite"></p>
           </div>
           <label class="check"><input type="checkbox" id="auto-compact" /> <span>Compactar automaticamente acima de 90% do contexto</span></label>
         </section>

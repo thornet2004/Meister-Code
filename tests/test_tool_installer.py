@@ -671,7 +671,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(listing['ok'], listing)
         self.assertEqual(self.requests, [], 'listar não contacta a rede')
         privadas = tool_installer.load_private()  # 0 na cópia pública, as do dono no repo de trabalho
-        self.assertEqual(len(listing["tools"]), 56 + len(privadas))  # 56 do manifesto público + as privadas
+        self.assertEqual(len(listing["tools"]), 57 + len(privadas))  # 57 do manifesto público + as privadas
         self.assertEqual(listing['root'], str(self.root / 'app' / 'Ferramentas'))
         self.assertEqual(listing['job']['state'], 'idle')
         self.assertGreater(listing['free_bytes'], 0)
@@ -716,7 +716,7 @@ class RealManifestTests(unittest.TestCase):
         manifest = load_manifest()
         # o grupo P (privadas do dono, descarregadas de repositórios privados) tem outras regras; valida-se à parte
         tools = {item['key']: item for item in manifest['tools'] if item['group'] != 'P'}
-        self.assertEqual(len(tools), 56)
+        self.assertEqual(len(tools), 57)
         self.assertEqual([key for key, item in tools.items() if item['group'] == 'N'], ['Core7Zip', 'CoreNode', 'CorePython', 'CorePackages', 'CoreLSP'])
         for key, item in tools.items():
             self.assertTrue(item['repo'].startswith('https://'), key)

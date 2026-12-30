@@ -264,6 +264,22 @@ class BridgeTests(Base):
         self.app.set_preference('voice_reply', False)
         self.assertFalse(self.app._agent_context(cfg)['voice'])
 
+    def test_voice_history_keeps_what_was_already_sent(self):
+        """Entre perguntas seguidas, o pedido novo começa pelo pedido anterior inteiro: é isso que deixa a rig aproveitar
+        o que já processou. Com a janela a deslizar a cada pergunta, o resumo do início mudava sempre e nada se aproveitava."""
+        conv, sent, kept = [], [], 0
+        for turn in range(1, 16):
+            conv.append(dict(role='user', text='pergunta %d' % turn))
+            now = api._build_model_messages(conv, dict(voice=True), [])
+            if sent and now[:len(sent)] == sent:kept += 1
+            sent = now
+            conv.append(dict(role='assistant', text='resposta %d' % turn))
+            sent = sent + [dict(role='assistant', content='resposta %d' % turn)]
+        self.assertGreaterEqual(kept, 10, 'em 14 perguntas seguidas, pelo menos 10 aproveitam o pedido anterior inteiro')
+        self.assertLessEqual(len(sent), 16, 'a janela continua pequena: no máximo o resumo e 13 mensagens')
+        self.assertTrue(any('Resumo do início' in str(m.get('content')) for m in sent), 'o início da conversa segue em resumo')
+        self.assertIn('pergunta 15', str(sent[-2]['content']))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -813,7 +813,9 @@ class SystemApi:
             server = self._voice_server()
             if server:  # com o Whisper da rig configurado, o microfone serve mesmo sem o Whisper deste PC
                 found.update(ready=True, reason='', model=found['model'] or 'rig')
-            return _ok(speech=voice_output.status(folder_tools.root(), wanted), server=server, **found)
+            import voice_owner
+            return _ok(speech=voice_output.status(folder_tools.root(), wanted), server=server,
+                       owner=voice_owner.status(folder_tools.root(), config.config_dir()), **found)
         except Exception as exc:
             return _err(str(exc))
 
@@ -857,6 +859,60 @@ class SystemApi:
                 return _ok(**result)
             finally:
                 lock.release()
+        except Exception as exc:
+            return _err(str(exc))
+
+    @staticmethod
+    def _voice_bytes(audio):
+        """O WAV (base64) vindo da interface, ou ``None`` se não servir."""
+        import base64
+        import binascii
+        import voice_input
+        if not isinstance(audio, str) or not audio or len(audio) > voice_input.MAX_BYTES * 4 // 3 + 8:
+            return None
+        try:
+            return base64.b64decode(audio, validate=True)
+        except (binascii.Error, ValueError):
+            return None
+
+    def enroll_owner_voice(self, audio: str) -> dict:
+        """Aprende a voz do utilizador com uma gravação a ler (WAV em base64) e liga «só responder à minha voz».
+        Guarda só a impressão de voz (números), na pasta de dados; o áudio não fica no disco."""
+        try:
+            import voice_owner
+            data = self._voice_bytes(audio)
+            if data is None:
+                return _err('Áudio em falta ou inválido.')
+            learned = voice_owner.enroll(folder_tools.root(), config.config_dir(), data)
+            cfg = config.load_config()
+            cfg.setdefault('preferences', {})['voice_owner_only'] = True
+            config.save_config(cfg)
+            return dict(self.get_state(), owner=voice_owner.status(folder_tools.root(), config.config_dir()), learned=learned)
+        except Exception as exc:
+            return _err(str(exc))
+
+    def verify_owner_voice(self, audio: str) -> dict:
+        """Diz se a frase (WAV em base64) foi dita pela voz ensinada: ``match`` e ``score``. Tudo local."""
+        try:
+            import voice_owner
+            data = self._voice_bytes(audio)
+            if data is None:
+                return _err('Áudio em falta ou inválido.')
+            level = config.load_config().get('preferences', {}).get('voice_owner_level', 'normal')
+            return _ok(**voice_owner.verify(folder_tools.root(), config.config_dir(), data, level))
+        except Exception as exc:
+            return _err(str(exc))
+
+    def forget_owner_voice(self) -> dict:
+        """Apaga a impressão de voz guardada e desliga «só responder à minha voz»."""
+        try:
+            import voice_owner
+            voice_owner.forget(config.config_dir())
+            voice_owner.close()
+            cfg = config.load_config()
+            cfg.setdefault('preferences', {})['voice_owner_only'] = False
+            config.save_config(cfg)
+            return dict(self.get_state(), owner=voice_owner.status(folder_tools.root(), config.config_dir()))
         except Exception as exc:
             return _err(str(exc))
 

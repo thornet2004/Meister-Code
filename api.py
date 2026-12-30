@@ -278,8 +278,13 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             if key=='voice_reply':  # só enquanto a conversa por voz está ligada; não se guarda em disco
                 self._voice_reply=bool(value)
                 import voice_output
-                if value:threading.Thread(target=voice_output.warm,args=(folder_tools.root(),config.load_config().get('preferences',{}).get('voice_name','')),name='voz-aquecer',daemon=True).start()
-                else:voice_output.close()  # a voz fica carregada só enquanto a conversa está ligada
+                import voice_owner
+                if value:
+                    threading.Thread(target=voice_output.warm,args=(folder_tools.root(),config.load_config().get('preferences',{}).get('voice_name','')),name='voz-aquecer',daemon=True).start()
+                    if config.load_config().get('preferences',{}).get('voice_owner_only'):threading.Thread(target=voice_owner.warm,args=(folder_tools.root(),),name='voz-dono-aquecer',daemon=True).start()
+                else:
+                    voice_output.close()  # a voz fica carregada só enquanto a conversa está ligada
+                    voice_owner.close()
                 return _ok()
             if key=='voice_server':
                 import voice_input
@@ -289,6 +294,8 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             if key=='agent_name':
                 if not isinstance(value,str) or len(value)>40:return _err('Nome do agente inválido (até 40 caracteres).')
                 value=value.strip()
+            if key in ('voice_owner_only','voice_use_name'):value=bool(value)
+            if key=='voice_owner_level' and value not in ('tolerante','normal','exigente'):return _err('Rigor do reconhecimento da voz inválido.')
             if key=='voice_listen_seconds':
                 try:value=int(value)
                 except (TypeError,ValueError):return _err('Tempo de escuta inválido (2 a 30 segundos).')

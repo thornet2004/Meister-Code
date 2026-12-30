@@ -236,6 +236,12 @@
    "text"
   ]
  },
+ "enroll_owner_voice": {
+  "defaults": [],
+  "params": [
+   "audio"
+  ]
+ },
  "forget_lesson": {
   "defaults": [],
   "params": [
@@ -247,6 +253,10 @@
   "params": [
    "note_id"
   ]
+ },
+ "forget_owner_voice": {
+  "defaults": [],
+  "params": []
  },
  "forget_remote_devices": {
   "defaults": [],
@@ -1101,6 +1111,12 @@
   "params": [
    "task_id",
    "prepare"
+  ]
+ },
+ "verify_owner_voice": {
+  "defaults": [],
+  "params": [
+   "audio"
   ]
  }
 }
