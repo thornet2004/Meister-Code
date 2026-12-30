@@ -6,8 +6,8 @@ O pacote de distribuição não leva as ferramentas; a app instala-as a partir d
 
 ## Resumo
 
-- 55 entradas (núcleo incluído), cerca de 10190 MB depois de instaladas e 2601 MB de downloads.
-- **54 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
+- 56 entradas (núcleo incluído), cerca de 10610 MB depois de instaladas e 2693 MB de downloads.
+- **55 instalam-se sozinhas** pelo instalador da app; 1 têm o motivo indicado («Por fazer»).
 - Todas têm o repositório ou a origem indicados. Nem todos os downloads vêm do GitHub: cada endereço está escrito por extenso.
 
 | Grupo | O que é | Entradas | Instaladas ocupam |
@@ -17,7 +17,7 @@ O pacote de distribuição não leva as ferramentas; a app instala-as a partir d
 | B | Binário do site oficial do projeto (o repositório está no GitHub, o download não) | 8 | 2162 MB |
 | C | Só código-fonte de um commit fixo do GitHub (não é um executável instalado) | 5 | 468 MB |
 | D | Pacote Python no ambiente partilhado (PyPI) | 9 | 837 MB |
-| E | Acrescentadas a pedido do utilizador (19/11/2026): só descarregadas, ainda sem integração na app | 8 | 110 MB |
+| E | Acrescentadas a pedido do utilizador (19/11/2026): só descarregadas, ainda sem integração na app | 9 | 530 MB |
 
 ## Grupo N — Núcleo partilhado: é instalado primeiro, as ferramentas dependem dele
 
@@ -734,6 +734,24 @@ Scripts do utilizador para gravar o tráfego de uma página num ficheiro HAR e e
 - Download — pyee 14.0.0 (< 1 MB): <https://files.pythonhosted.org/packages/81/12/5347938b1f9a6453f0dbdfcc3e2388a1320ef9b9ec17fbefbc4ab647ea98/pyee-14.0.0-py3-none-any.whl>  
   SHA-256 `3ac2d3229a9677f7de2c33d7f52fe25b638a46b19c413fea2edc8c6d0a644e4d`
 - Nota: Projeto do utilizador (24/11/2026). «extrair.py» e «separar_sprites.py» só precisam do Python e do Pillow do núcleo. «capturar.py» usa o Playwright, instalado aqui no ambiente partilhado; o navegador é o Edge do Windows (--browser msedge), não se descarrega o Chromium.
+
+### GDTech BoardView (com ponte MCP)
+
+Boardview para reparação de placas (gráficas, motherboards, portáteis). O modelo abre o programa, vê a placa, segue alimentações, lê o esquema em PDF, monta a lista do caçar curto, aponta peças e guarda notas.
+
+- Pasta: `Ferramentas/GDTechBoardView` · instalada ocupa: 420 MB · versão: 3.3.2 + ponte 1.1
+- Origem: <https://github.com/thornet2004/gdtech-boardview-mcp>
+- Instalação pela app: **automática**
+- Integração na app: **nenhuma ainda** — o instalador só descarrega e confere; o agente ainda não a usa.
+- Depende de: CorePackages
+- Download — código-fonte (commit 4e4ba628, 2026-12-30) (4 MB): <https://codeload.github.com/thornet2004/gdtech-boardview-mcp/zip/4e4ba628f8bef9dd7214f078434cd5f3027e6315>  
+  SHA-256 `5404b6932c001aac0100d82698e57a7e45ac65394aef2d8d3f364a36356b35ff` (do ficheiro descarregado; sem confirmação do editor)
+- Passo local — instalar o PySide6 e os outros pacotes no ambiente partilhado (`pip-wheels`)
+- Downloads — 5 ficheiros (88 MB no total), cada um com SHA-256 no manifesto:
+
+  `pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl`, `shiboken6-6.12.1-cp310-abi3-win_amd64.whl`, `pycryptodome-4.8.1-cp39-abi3-win_amd64.whl`, `pyopengl-4.0.0-py3-none-any.whl`, `pypdfium2-5.16.1-py3-none-win_amd64.whl`
+
+- Nota: Cópia do utilizador (30/12/2026) do GDTech BoardView de GDTechinfo (MIT), com uma ponte local e um servidor MCP. Corre do código com o Python do núcleo; o PySide6, o PyOpenGL, o pycryptodome e o pypdfium2 vão para o ambiente partilhado. O «ferramenta.json» vem no próprio repositório.
 
 ## O que nenhum instalador faz sozinho
 

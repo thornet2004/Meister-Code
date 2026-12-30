@@ -47,3 +47,6 @@ Ferramentas/ferramentas-extra.json
 # Cópia pública (repositório próprio)
 publico/
 avaliacoes/
+
+# cópia instalada do BoardView (tem repositório próprio: thornet2004/gdtech-boardview-mcp)
+Ferramentas/GDTechBoardView/

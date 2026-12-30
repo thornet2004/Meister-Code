@@ -290,7 +290,7 @@ class AgentToolTests(unittest.TestCase):
     def test_listing_gives_every_tool_with_its_description(self):
         result, steps = self.call(acao='listar')
         privadas = tool_installer.load_private()  # 0 na cópia pública, as do dono no repo de trabalho
-        self.assertEqual(len(result['ferramentas']), 55 + len(privadas))  # 55 públicas + as privadas
+        self.assertEqual(len(result['ferramentas']), 56 + len(privadas))  # 56 públicas + as privadas
         self.assertTrue(all(len(row['descricao']) >= 30 for row in result['ferramentas']))
         ghidra = next(row for row in result['ferramentas'] if row['chave'] == 'Ghidra')
         self.assertEqual((ghidra['estado'], ghidra['pasta']), ('por instalar', str(self.tools / 'Ghidra')))
@@ -358,7 +358,7 @@ class AgentToolTests(unittest.TestCase):
         row = next(item for item in listing['tools'] if item['key'] == 'WidgetTool')
         self.assertEqual((row['status'], row['group'], row['extra'], row['description']), ('installed', 'U', True, 'Mostra widgets. Serve para ensaiar a instalação.'))
         self.assertIn('U', listing['groups'])
-        self.assertEqual(len(listing['tools']), 55 + len(tool_installer.load_private()) + 1)  # 55 do manifesto + as privadas do dono + 1 extra (WidgetTool)
+        self.assertEqual(len(listing['tools']), 56 + len(tool_installer.load_private()) + 1)  # 56 do manifesto + as privadas do dono + 1 extra (WidgetTool)
         # pedir outra vez o mesmo repositório não duplica: aponta para a chave
         with self.approve():
             again, _steps = self.call(acao='instalar', url='https://github.com/acme/Widget-Tool.git')

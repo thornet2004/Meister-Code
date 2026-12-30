@@ -3595,6 +3595,105 @@
      "check": "pacotes-instalados.json"
     }
    ]
+  },
+  {
+   "key": "GDTechBoardView",
+   "name": "GDTech BoardView (com ponte MCP)",
+   "description": "Boardview para reparação de placas (gráficas, motherboards, portáteis). O modelo abre o programa, vê a placa, segue alimentações, lê o esquema em PDF, monta a lista do caçar curto, aponta peças e guarda notas.",
+   "group": "E",
+   "repo": "https://github.com/thornet2004/gdtech-boardview-mcp",
+   "version": "3.3.2 + ponte 1.1",
+   "installed_mb": 420,
+   "requires": [
+    "CorePackages"
+   ],
+   "present": "GDTechBoardView/ferramenta.json",
+   "note": "Cópia do utilizador (30/12/2026) do GDTech BoardView de GDTechinfo (MIT), com uma ponte local e um servidor MCP. Corre do código com o Python do núcleo; o PySide6, o PyOpenGL, o pycryptodome e o pypdfium2 vão para o ambiente partilhado. O «ferramenta.json» vem no próprio repositório.",
+   "automatic": true,
+   "pending": "",
+   "integrated": false,
+   "cleanup": [
+    "wheels"
+   ],
+   "steps": [
+    {
+     "what": "código-fonte (commit 4e4ba628, 2026-12-30)",
+     "url": "https://codeload.github.com/thornet2004/gdtech-boardview-mcp/zip/4e4ba628f8bef9dd7214f078434cd5f3027e6315",
+     "sha256": "5404b6932c001aac0100d82698e57a7e45ac65394aef2d8d3f364a36356b35ff",
+     "bytes": 3940754,
+     "publisher_digest": false,
+     "action": "source",
+     "file": "4e4ba628f8bef9dd7214f078434cd5f3027e6315.zip",
+     "to": ".",
+     "strip": 1,
+     "merge": true,
+     "check": "ferramenta.json",
+     "repository": "thornet2004/gdtech-boardview-mcp",
+     "commit": "4e4ba628f8bef9dd7214f078434cd5f3027e6315"
+    },
+    {
+     "action": "copy",
+     "transient": true,
+     "what": "PySide6-Essentials 6.12.1",
+     "url": "https://files.pythonhosted.org/packages/6f/f0/8db372b4730d9a847edd7c1007f23a468e5ee529a322a2e7d26fc788186f/pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl",
+     "sha256": "b5b31abbf2d5c64e8b756d81b198744ef62b0a3c47f0e33ca87523fdd369a9ea",
+     "bytes": 81906382,
+     "file": "pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl",
+     "to": "wheels/pyside6_essentials-6.12.1-cp310-abi3-win_amd64.whl",
+     "publisher_digest": true
+    },
+    {
+     "action": "copy",
+     "transient": true,
+     "what": "shiboken6 6.12.1",
+     "url": "https://files.pythonhosted.org/packages/d7/6e/afda9ab9c5a148af65ac154815b1a857407e35c3b9a629bf08bceb308ff2/shiboken6-6.12.1-cp310-abi3-win_amd64.whl",
+     "sha256": "2f1946526681a6b18c5cb9bc3dd40c30d1eb1e074d5ae092ab05ecdd9b50b8ff",
+     "bytes": 1284082,
+     "file": "shiboken6-6.12.1-cp310-abi3-win_amd64.whl",
+     "to": "wheels/shiboken6-6.12.1-cp310-abi3-win_amd64.whl",
+     "publisher_digest": true
+    },
+    {
+     "action": "copy",
+     "transient": true,
+     "what": "pycryptodome 4.8.1",
+     "url": "https://files.pythonhosted.org/packages/18/78/7c05b41d2c10b764dddb04be31efa327ba7ce233fd0dec52d022126e5ad7/pycryptodome-4.8.1-cp39-abi3-win_amd64.whl",
+     "sha256": "cdef5c786b1796b0d0be2e331dda2f2257f164643a708fe34235f9505d8c0e03",
+     "bytes": 2036708,
+     "file": "pycryptodome-4.8.1-cp39-abi3-win_amd64.whl",
+     "to": "wheels/pycryptodome-4.8.1-cp39-abi3-win_amd64.whl",
+     "publisher_digest": true
+    },
+    {
+     "action": "copy",
+     "transient": true,
+     "what": "PyOpenGL 4.0.0",
+     "url": "https://files.pythonhosted.org/packages/77/72/1cad445768bc91a4da0f7e52dfaf3acca1af279e7028beb7972cff4d1605/pyopengl-4.0.0-py3-none-any.whl",
+     "sha256": "0defe8fb3b230d6e29e19c0527825d2a49bef2837be0c5a0b41885e14b05624f",
+     "bytes": 3094556,
+     "file": "pyopengl-4.0.0-py3-none-any.whl",
+     "to": "wheels/pyopengl-4.0.0-py3-none-any.whl",
+     "publisher_digest": true
+    },
+    {
+     "action": "copy",
+     "transient": true,
+     "what": "pypdfium2 5.16.1",
+     "url": "https://files.pythonhosted.org/packages/27/50/73023b28115d518e2e6a5b8f55e597bc6f64302bedc0fb80abb90fbe2e1c/pypdfium2-5.16.1-py3-none-win_amd64.whl",
+     "sha256": "90e3484ee3eec10daddf2d1509e7d7bd06e845437b76941e870720633df13391",
+     "bytes": 4294249,
+     "file": "pypdfium2-5.16.1-py3-none-win_amd64.whl",
+     "to": "wheels/pypdfium2-5.16.1-py3-none-win_amd64.whl",
+     "publisher_digest": true
+    },
+    {
+     "action": "run",
+     "kind": "pip-wheels",
+     "what": "instalar o PySide6 e os outros pacotes no ambiente partilhado",
+     "from": "wheels",
+     "check": "pacotes-instalados.json"
+    }
+   ]
   }
  ]
 }
