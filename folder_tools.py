@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import threading
@@ -198,6 +199,10 @@ def tool_definitions(rows):
             tool("ferramentas_executar", "Executa uma operação local usando o nome e argumentos descobertos por ferramentas_pesquisar. Respeita as aprovações da ferramenta.", {"id": text, "operacao": text, "argumentos": {"type": "object", "additionalProperties": True}}, ["id", "operacao", "argumentos"])]
 
 
+DIRECT_PER_TOOL = 40   # operações de uma ferramenta local postas diretamente na lista do modelo
+DIRECT_MAX = 60        # …e no total
+
+
 class FolderTools:
     def __init__(self):
         self.manager = MCPManager()
@@ -254,6 +259,37 @@ class FolderTools:
             size += len(encoded)
             selected.append(clean)
         return redact({"id": sid, "matches": len(scored), "tools": selected, "truncated": len(selected) < len(scored)}, row["server"])
+
+    def direct(self, cfg, text='', used=(), taken=()):
+        """Operações de ferramentas locais postas diretamente na lista do modelo, sem o caminho listar → pesquisar → executar.
+
+        Visto a 30/12/2026 com o modelo da rig e o GDTech BoardView: perdia-se nesse caminho (errava o ID, pesquisava
+        com zero resultados) e acabava a dizer que tinha feito o que não fez. Uma ferramenta entra quando o pedido recente
+        fala dela pelo nome ou quando uma operação dela já foi usada nesta conversa. Devolve (definições, {operação: id})."""
+        flat = re.sub(r'[^a-z0-9]+', '', str(text or '').lower())
+        used, taken = set(used or ()), set(taken or ())
+        definitions, owners = [], {}
+        for row in scan(cfg):
+            if not row.get('server') or row.get('error') or not row.get('enabled'):
+                continue
+            with self.manager.lock:
+                known = [t.get('name') for t in self.manager.entries.get(row['id'], {}).get('tools', [])]
+            words = [w for w in re.findall(r'[a-z0-9]+', str(row.get('name') or '').lower()) if len(w) >= 5]
+            if not (used & set(known)) and not any(w in flat for w in words):
+                continue
+            try:
+                _row, _client, tools = self._connect(cfg, row['id'])
+            except Exception:  # noqa: BLE001  (não liga: fica o caminho antigo, por ferramentas_executar)
+                continue
+            for tool in tools[:DIRECT_PER_TOOL]:
+                name = str(tool.get('name') or '')
+                if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name) or name in taken or name in owners or len(owners) >= DIRECT_MAX:
+                    continue
+                schema = tool.get('inputSchema') if isinstance(tool.get('inputSchema'), dict) else {}
+                owners[name] = row['id']
+                definitions.append({'type': 'function', 'function': {'name': name, 'description': (str(row.get('name') or '') + ': ' + str(tool.get('description') or ''))[:700],
+                                    'parameters': {'type': 'object', 'properties': schema.get('properties') or {}, 'required': schema.get('required') or []}}})
+        return definitions, owners
 
     def execute(self, cfg, sid, name, arguments, approve):
         if not isinstance(arguments, dict):

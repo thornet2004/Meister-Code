@@ -40,6 +40,7 @@ from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, loc
 from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
 import help_model
+import unbacked_claims
 import failure_log
 import work_proof
 import knowledge
@@ -369,6 +370,18 @@ class ChatApi:
             agent_ctx['_checkpoint_title']=user_text[:160]
             chat_adapter = providers.get_chat_adapter(provider.get("kind", ""))
             all_tools = self._available_tools(cfg, agent_ctx)
+            # Ferramentas locais de que o pedido fala (ou já usadas nesta conversa): as operações vão diretamente na lista.
+            agent_ctx.pop('_direct_ops', None)
+            if agent_ctx.get('on') and not agent_ctx.get('readonly'):
+                try:
+                    recent = conv[-40:]
+                    said = '\n'.join(str(m.get('text') or '') for m in [m for m in recent if m.get('role') == 'user'][-6:])
+                    done = {str(step.get('title') or '') for m in recent if m.get('role') == 'assistant' for step in (m.get('steps') or [])}
+                    direct, owners = self._folder_tools.direct(cfg, said, done, {t['function']['name'] for t in all_tools})
+                    if direct:
+                        all_tools = [*all_tools, *direct];agent_ctx['_direct_ops'] = owners
+                except Exception:  # noqa: BLE001  (é um atalho: sem ele fica o caminho por ferramentas_executar)
+                    pass
             tools = self._slim_for_model(model, all_tools, conv, agent_ctx)
             # Modelo de «💻 Código»: o da conversa interpreta o pedido e passa-lhe o trabalho de programar, tal como chama os de
             # imagem, vídeo e áudio. Sem um escolhido (ou sendo o mesmo), é o da conversa que programa.
@@ -390,6 +403,7 @@ class ChatApi:
                 tools = [*tools, help_model.takeover_tool(help_label) if help_takeover else help_model.help_tool(help_label, help_limit)]
             help_calls = 0
             claim_nudged = False
+            unbacked_nudged = False
             help_handoff = help_refused = False
             handoff = False
             # Na conversa por voz, não se injeta o código do projeto no prompt (visto a 24/11/2026: o agente demorava uma
@@ -686,9 +700,12 @@ class ChatApi:
                         # (3) visto a 07/12/2026 no portátil do user, com o modelo local: escreveu «vou usar pedir_ajuda… pedido
                         # enviado» SEM chamar a ferramenta (zero passos) e, na mensagem seguinte, inventou que ela «falhou».
                         claimed = help_model_sel is not None and help_calls == 0 and not claim_nudged and help_model.HELP_TOOL in reply  # uma vez por pedido
-                        if stall_nudges < 2 and tools and (echoed or pending or claimed):
+                        # (4) visto a 30/12/2026 com o modelo local e o BoardView: «Está feita. O pino está assinalado» sem ter
+                        # chamado ferramenta nenhuma com sucesso. Uma vez por pedido, a resposta é descartada e o modelo é avisado.
+                        unbacked = bool(agent_ctx.get('on')) and not unbacked_nudged and not echoed and unbacked_claims.unbacked(reply, steps)
+                        if stall_nudges < 2 and tools and (echoed or pending or claimed or unbacked):
                             stall_nudges += 1
-                            if echoed and parts and parts[-1] == res.get('content'):
+                            if (echoed or (unbacked and not claimed)) and parts and parts[-1] == res.get('content'):
                                 parts.pop()   # a cópia dos registos não é resposta: não fica na conversa
                             model_messages.append(dict(role='assistant', content='(resposta sem conteúdo útil)' if echoed else reply))
                             if echoed:
@@ -697,6 +714,9 @@ class ChatApi:
                             elif claimed:
                                 claim_nudged = True
                                 nudge = help_model.CLAIMED_TAKEOVER if help_takeover else help_model.CLAIMED_NUDGE
+                            elif unbacked:
+                                unbacked_nudged = True
+                                nudge = unbacked_claims.NUDGE
                             else:
                                 nudge = ('Paraste sem chamar ferramentas, mas a lista de tarefas ainda tem por concluir:\n- ' + '\n- '.join(pending[:12])[:2000] +
                                          '\nContinua já com a próxima, chamando as ferramentas necessárias. Se o trabalho está de facto terminado, marca as tarefas como '
@@ -704,6 +724,7 @@ class ChatApi:
                             model_messages.append(dict(role='user', content=nudge))
                             steps.append(dict(kind='tool', title='agente retomado', body=('O modelo respondeu com uma cópia de registos antigos em vez de trabalhar' if echoed else
                                               'O modelo escreveu que pedia ajuda mas não chamou a ferramenta: nenhum pedido saiu' if claimed else
+                                              'O modelo disse que fez ou encontrou algo sem nenhuma ferramenta executada com sucesso' if unbacked else
                                               'O modelo parou com %d tarefa(s) por concluir' % len(pending)) + '; foi avisado e o pedido continuou (%d/2).' % stall_nudges, ok=True))
                             continue
                         # acabou com a lista que fez NESTE pedido por concluir, e sem ser para perguntar nada: conta como falha (failure_log)
@@ -1194,7 +1215,7 @@ class ChatApi:
                 return json.dumps(dict(error='Hook anterior à ferramenta falhou; a ferramenta não foi executada.'),ensure_ascii=False)
             if journal:
                 action=journal.begin(tc,name not in READ_TOOLS or name=='agente_delegar');agent_ctx['_recovery_action']=action
-            if not agent_ctx.get('readonly') and (name=='executar_comando' or name=='ferramentas_executar' or name.startswith('mcp_')):
+            if not agent_ctx.get('readonly') and (name=='executar_comando' or name=='ferramentas_executar' or name.startswith('mcp_') or name in (agent_ctx.get('_direct_ops') or {})):
                 snapshot=WorkspaceSnapshot(meta_dir,agent_ctx.get('_guidance_root') or output_dir,name)
                 try:key=snapshot.begin()
                 except Exception as exc:
@@ -1306,6 +1327,19 @@ class ChatApi:
                 steps.append(dict(kind='cmd',title=name,body=json.dumps(result,ensure_ascii=False)[:2000],ok=True))
                 return json.dumps(result,ensure_ascii=False)
             except Exception as exc:return json.dumps({'error':str(exc)},ensure_ascii=False)
+        if name in (agent_ctx.get('_direct_ops') or {}):   # operação de uma ferramenta local posta diretamente na lista
+            try:
+                def approve(server,tool_name,arguments):
+                    return self._approve("folder:"+server["id"],server["name"]+" / "+tool_name,json.dumps(arguments,ensure_ascii=False)[:10000],{**agent_ctx,"approval":"each"})
+                result=self._folder_tools.execute(config.load_config(),agent_ctx['_direct_ops'][name],name,tc.get("arguments") or {},approve)
+                result=self._capture_mcp_images(result,generated,meta_dir,output_dir)
+                text=json.dumps(result,ensure_ascii=False)
+                if len(text)>120000:text=json.dumps({"truncated":True,"text":text[:110000]},ensure_ascii=False)
+                steps.append({"kind":"mcp","title":name,"body":text[:2000],"ok":not result.get("isError",False)})
+                return text
+            except Exception as exc:
+                steps.append({"kind":"mcp","title":name,"body":str(exc),"ok":False})
+                return json.dumps({"error":str(exc)},ensure_ascii=False)
         if name in ("ferramentas_listar","ferramentas_pesquisar","ferramentas_executar"):
             try:
                 args=tc.get("arguments") or {}

@@ -156,6 +156,69 @@ class FolderTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertTrue(any(m["role"] == "tool" and '42' in m.get("content", "") for m in turns[-1]))
 
+    def last_answer(self):
+        meta_dir, _workspace = config.resolve_context(config.load_config())
+        return api._load_conversation(meta_dir)[-1]
+
+    def fake_model(self):
+        cfg = config.load_config()
+        cfg["providers"] = [{"id": "fake", "kind": "openrouter", "models": [{"id": "text", "type": "chat"}]}]
+        cfg["chat"] = {"provider_id": "fake", "model_id": "text"}
+        config.save_config(cfg)
+
+    def test_operations_go_straight_to_the_model_when_the_request_names_the_tool(self):
+        """Visto a 30/12/2026: o modelo local perdia-se no caminho listar → pesquisar → executar. Quando o pedido fala da
+        ferramenta, as operações dela vão diretamente na lista e correm sem ID nem pesquisa."""
+        self.manifest(name="Somador")
+        self.fake_model()
+        seen = []
+        def adapter(provider, model, messages, tools, params):
+            seen.append({t["function"]["name"] for t in tools})
+            if len(seen) == 1:
+                raw = {"role": "assistant", "content": None, "tool_calls": [{"id": "d1", "type": "function", "function": {"name": "demo_somar", "arguments": json.dumps({"a": 20, "b": 22})}}]}
+                return {"content": "", "raw_message": raw, "tool_calls": [{"id": "d1", "name": "demo_somar", "arguments": {"a": 20, "b": 22}}]}
+            self.assertTrue(any(m["role"] == "tool" and "42" in m.get("content", "") for m in messages), "a operação correu a sério")
+            return {"content": "Deu 42.", "tool_calls": []}
+        with patch("providers.get_chat_adapter", return_value=adapter):
+            result = self.app.chat("usa o somador para somar 20 e 22")
+            self.assertTrue(result["ok"], result)
+            self.assertIn("demo_somar", seen[0])
+            self.assertIn("ferramentas_executar", seen[0], "o caminho antigo continua lá")
+            steps = self.last_answer().get("steps") or []
+            self.assertTrue(any(s.get("title") == "demo_somar" and s.get("ok") for s in steps))
+            self.app.chat("e agora mais uma conta")
+            self.assertIn("demo_somar", seen[-1], "já usada nesta conversa: continua à mão")
+            self.app.create_conversation("Outra")
+            self.app.chat("que horas são?")
+            self.assertNotIn("demo_somar", seen[-1], "numa conversa que não fala dela não gasta janela")
+
+    def test_claim_without_any_successful_tool_is_discarded_and_the_model_is_told(self):
+        """Visto a 30/12/2026: «Está feita. O pino está assinalado» sem nenhuma ferramenta chamada."""
+        self.fake_model()
+        calls = []
+        def adapter(provider, model, messages, tools, params):
+            calls.append(messages[:])
+            if len(calls) == 1:
+                return {"content": "Está feita. O pino está assinalado na janela.", "tool_calls": []}
+            return {"content": "Não consegui assinalar: não tenho essa ferramenta.", "tool_calls": []}
+        with patch("providers.get_chat_adapter", return_value=adapter):
+            result = self.app.chat("assinala o pino 2")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(calls), 2, "o modelo foi chamado outra vez")
+        self.assertIn("NENHUMA ferramenta foi executada", calls[1][-1]["content"])
+        answer = self.last_answer()
+        self.assertNotIn("Está feita", answer.get("text", ""), "a afirmação falsa não fica na conversa")
+        self.assertIn("Não consegui", answer.get("text", ""))
+
+    def test_only_action_claims_without_backing_count(self):
+        import unbacked_claims
+        for text in ("Está feita. O pino está assinalado.", "Encontrei. Está no conector J4.", "Marquei o L24 a amarelo.", "O ficheiro está gravado."):
+            self.assertTrue(unbacked_claims.unbacked(text, []), text)
+        for text in ("Sim, estou a ouvir-te bem.", "Não consegui abrir a ferramenta.", "Queres que marque o pino 2?", "Hoje é quarta-feira."):
+            self.assertFalse(unbacked_claims.unbacked(text, []), text)
+        self.assertTrue(unbacked_claims.unbacked("Está feito.", [dict(kind="checkpoint", title="Checkpoint externo", ok=True), dict(kind="mcp", title="x", ok=False)]), "checkpoints e falhas não provam nada")
+        self.assertFalse(unbacked_claims.unbacked("Está feito.", [dict(kind="mcp", title="boardview_mostrar", ok=True)]))
+
     def test_layout_documents_manifest_without_overwriting_user_file(self):
         directory = folder_tools.ensure_layout()
         self.assertIn("ferramenta.json", (directory / "LEIA-ME.md").read_text(encoding="utf-8"))
