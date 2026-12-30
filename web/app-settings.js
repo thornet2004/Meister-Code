@@ -51,10 +51,10 @@ window.showApproval = function (req) {
     currentApprovalId = req.id;
     const cat = $("#approval-cat");
     const dangerous = req.category === "dangerous";
-    cat.textContent = dangerous ? "perigoso" : req.category === "command" ? "comando" : req.category === "write" ? "escrita" : req.category === "instalar" ? "instalar ferramenta" : req.category === "help" ? "ajuda externa" : req.category === "publicar" ? "enviar para fora" : req.category;
+    cat.textContent = dangerous ? "perigoso" : req.category === "command" ? "comando" : req.category === "write" ? "escrita" : req.category === "instalar" ? "instalar ferramenta" : req.category === "help" ? "ajuda externa" : req.category === "publicar" ? "enviar para fora" : req.category === "network" ? "rede" : req.category;
     cat.className = "badge " + (dangerous ? "danger" : req.category === "command" ? "video" : "audio");
     // Um comando perigoso e a instalação de uma ferramenta são autorizados um a um: sem "permitir nesta sessão".
-    $("#approval-session").classList.toggle("hidden", dangerous || req.category === "instalar" || req.category === "publicar");
+    $("#approval-session").classList.toggle("hidden", dangerous || req.category === "instalar" || req.category === "publicar" || req.category === "network");
     $("#approval-summary").textContent = req.summary || "Ação do agente";
     $("#approval-detail").textContent = req.detail || "";
     $("#approval-modal").classList.remove("hidden");

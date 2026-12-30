@@ -1345,6 +1345,21 @@ class ChatApi:
             try:result,ok=cyber_tools.consult(asked),True
             except (ValueError,OSError) as exc:result,ok='Erro em ciber_consultar: %s' % exc,False
             steps.append(dict(kind='read',title='cibersegurança: '+asked[:80],body=result[:1500],ok=ok));return result
+        if name=='rede_verificar':
+            import network_check
+            args=tc.get('arguments') or {}
+            if not agent_ctx.get('on'):return 'Erro em rede_verificar: Modo agente desativado.'
+            if agent_ctx.get('readonly'):return 'Erro em rede_verificar: Este agente só pode ler e analisar; a verificação de rede pede-se na conversa principal.'
+            asked=str(args.get('alvo') or '')
+            try:
+                hosts,label=network_check.targets(asked);wanted=network_check.ports(args.get('portas'),single=len(hosts)==1)
+                # confirma-se sempre, mesmo em modo automático: é a app a ligar-se a outras máquinas da rede
+                detail='Alvo: %s\nPortas TCP: %d (%s)\nSó leitura: liga-se a cada porta e lê o que o serviço diz; não tenta palavras-passe.' % (label,len(wanted),str(args.get('portas') or 'comuns')[:80])
+                if not self._approve('network','Verificar portas abertas na rede',detail,{**agent_ctx,'approval':'each'}):
+                    steps.append(dict(kind='tool',title='verificação de rede: '+label[:80],body='Recusada pelo utilizador.',ok=False));return 'Erro em rede_verificar: o utilizador recusou esta verificação. Não insistas; pergunta-lhe o que prefere.'
+                result,ok=network_check.check(asked,args.get('portas'),self._cancel_chat.is_set),True
+            except (ValueError,OSError) as exc:result,ok,label='Erro em rede_verificar: %s' % exc,False,asked
+            steps.append(dict(kind='tool',title='verificação de rede: '+label[:80],body=result[:3000],ok=ok));return result
         if name in ('binario_ver','binario_alterar','binario_anotar'):
             if not agent_ctx.get('on'):return 'Erro em %s: Modo agente desativado.' % name
             if agent_ctx.get('readonly') and name!='binario_ver':return 'Erro em %s: Este agente só pode ler e analisar.' % name
