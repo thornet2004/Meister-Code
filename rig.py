@@ -144,6 +144,31 @@ def is_admin(address: str, key: str = '') -> bool:
     return admin_info(address, key)[0]
 
 
+def refresh_contexts(provider: dict, address: str, key: str = '') -> bool:
+    """Acerta a janela de contexto (e se lê imagens) dos modelos já guardados pelo que o porteiro anuncia agora.
+
+    A janela ficava com o valor do dia em que se gravou a ligação: mudando o contexto na rig, a app continuava a cortar
+    o pedido pelo número antigo (visto a 31/12/2026: a rig passou de 32 768 para 65 536 por pedido e a app não deu por
+    isso). Não acrescenta nem tira modelos. Altera ``provider`` no lugar; devolve se mudou alguma coisa."""
+    try:
+        found = gateway(address, key)
+    except RigError:
+        return False
+    announced = {item['model']: item for item in found or []}
+    changed = False
+    for model in provider.get('models') or []:
+        item = announced.get(model.get('id'))
+        if not item:
+            continue
+        if item['context'] and (model.get('defaults') or {}).get('context_window') != item['context']:
+            model['defaults'] = dict(model.get('defaults') or {}, context_window=item['context'])
+            changed = True
+        if 'vision' in item and model.get('accepts_images') != item['vision']:
+            model['accepts_images'] = item['vision']
+            changed = True
+    return changed
+
+
 def probe_all(address: str, key: str = '') -> list:
     """Todos os modelos que a rig tem a correr: o da porta indicada (obrigatório) e os das portas seguintes.
     Cada um vem com ``model``, ``context`` e ``base`` (o endereço do servidor que o serve)."""

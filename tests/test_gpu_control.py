@@ -281,6 +281,40 @@ class RigPreloadTests(unittest.TestCase):
         self.assertEqual(post.call_args.kwargs["json"]["model"], "m1")
         save.assert_not_called()
 
+    def test_startup_reads_the_window_the_rig_announces_now(self):
+        """31/12/2026: a rig passou de 32 768 para 65 536 tokens por pedido e a app continuou a cortar pelo número
+        guardado no dia em que se gravou a ligação."""
+        import requests
+        prov = dict(self.PROV, models=[dict(id="m1", base_url="http://192.168.0.10:8080/v1", defaults=dict(context_window=32768, temperature=0.5)),
+                                       dict(id="m2", base_url="http://192.168.0.10:8080/v1", defaults=dict(context_window=8192))])
+        cfg = dict(chat=dict(provider_id="rig", model_id="m1"))
+        models = dict(porteiro=True, data=[dict(id="m1", context=65536, vision=True), dict(id="m2", context=8192), dict(id="novo", context=4096)])
+
+        def get(url, **kwargs):
+            return Reply(200, models if url.endswith("/v1/models") else dict(a_carregar=None, carregados=["m1"]))
+        api = make()
+        with patch("rig.find", return_value=prov), patch("config.load_config", return_value=cfg), patch("config.save_config") as save, \
+                patch.object(requests, "get", side_effect=get), patch.object(requests, "post") as post:
+            r = api.rig_preload()
+            again = api.rig_preload()
+        self.assertTrue(r["carregado"] and again["carregado"])
+        self.assertEqual(prov["models"][0]["defaults"], dict(context_window=65536, temperature=0.5), "muda só a janela")
+        self.assertIs(prov["models"][0]["accepts_images"], True)
+        self.assertEqual([m["id"] for m in prov["models"]], ["m1", "m2"], "não acrescenta nem tira modelos")
+        self.assertEqual(save.call_count, 1, "só grava quando alguma coisa mudou")
+        post.assert_not_called()
+
+    def test_window_stays_when_the_rig_does_not_say(self):
+        import requests
+        import rig
+        prov = dict(models=[dict(id="m1", defaults=dict(context_window=32768))])
+        for answer in (Reply(200, dict(porteiro=True, data=[dict(id="m1")])), Reply(200, dict(data=[dict(id="m1", context=9)])), Reply(500, {})):
+            with patch.object(requests, "get", return_value=answer):
+                self.assertFalse(rig.refresh_contexts(prov, "http://192.168.0.10:8080", "k"))
+        with patch.object(requests, "get", return_value=Reply(401, {})):
+            self.assertFalse(rig.refresh_contexts(prov, "http://192.168.0.10:8080", "k"), "chave recusada: fica como estava")
+        self.assertEqual(prov["models"][0]["defaults"]["context_window"], 32768)
+
     def test_skips_in_online_mode(self):
         api = make()
         with patch("rig.find", return_value=dict(enabled=False)), patch("config.load_config", return_value={}):

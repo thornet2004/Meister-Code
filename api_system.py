@@ -341,6 +341,9 @@ class SystemApi:
             if not isinstance(data, dict):
                 return _ok(preloading=False)
             loaded = [n for n in (data.get('carregados') or []) if isinstance(n, str)]
+            # A janela de contexto de cada modelo é a que a rig anuncia agora, não a do dia em que se gravou a ligação.
+            if rig.refresh_contexts(provider, origin, key):
+                config.save_config(cfg)
             if name in loaded:
                 return _ok(preloading=False, carregado=True, modelo=name)
             # Ao arrancar (sem model_id), manda o que a rig TEM carregado, não o que ficou guardado no seletor (pedido do user,
