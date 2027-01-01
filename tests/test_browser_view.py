@@ -346,7 +346,10 @@ class ToolTests(unittest.TestCase):
             result = json.loads(self.app._dispatch_local_tool('pesquisar_web', dict(consulta='pygame docs', resultados=1), steps, dict(on=True), '', self.tmp.name))
         self.assertEqual((result['resultados'][0]['url'], steps[0]['ok'], sent[0][1]['q']), ('https://www.pygame.org/docs/', True, 'pygame docs'))
         Answer.status_code = 503
-        with patch('requests.post', post):
+
+        class Empty:
+            status_code, text = 200, '<html></html>'
+        with patch('requests.post', post), patch('requests.get', lambda *a, **k: Empty()):   # 0.7.99: o segundo motor também sem nada
             self.assertIn('503', json.loads(self.app._dispatch_local_tool('pesquisar_web', dict(consulta='x'), steps, dict(on=True), '', self.tmp.name))['error'])
         self.assertIn('Falta a consulta', json.loads(self.app._dispatch_local_tool('pesquisar_web', {}, steps, dict(on=True), '', self.tmp.name))['error'])
         from tool_catalog import CODING_TOOLS, LOCAL_TOOLS
