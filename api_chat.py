@@ -395,6 +395,7 @@ class ChatApi:
             help_calls = 0
             claim_nudged = False
             unbacked_nudged = False
+            refusal_nudged = False
             help_handoff = help_refused = False
             handoff = False
             # Na conversa por voz, não se injeta o código do projeto no prompt (visto a 24/11/2026: o agente demorava uma
@@ -496,7 +497,8 @@ class ChatApi:
                     on_delta(text)
 
             def gated(text):
-                if unbacked_nudged or not agent_ctx.get('on') or not tools or unbacked_claims.backed(steps):
+                watch_refusal = not refusal_nudged and bool(unbacked_claims.web_tool(tools))
+                if (unbacked_nudged and not watch_refusal) or not agent_ctx.get('on') or not tools or unbacked_claims.backed(steps):
                     release()
                     on_delta(text)
                     return
@@ -508,7 +510,7 @@ class ChatApi:
                     sentence = re.match(r'[\s\S]*?(?:[.!?…:;](?=\s)|\n)', gate['held'])
                     if not sentence:
                         break
-                    if unbacked_claims.claims(sentence.group(0)):
+                    if (not unbacked_nudged and unbacked_claims.claims(sentence.group(0))) or (watch_refusal and unbacked_claims.denies(sentence.group(0))):
                         gate['shut'] = True
                         return
                     gate['held'] = gate['held'][sentence.end():]
@@ -726,11 +728,14 @@ class ChatApi:
                         # (4) visto a 30/12/2026 com o modelo local e o BoardView: «Está feita. O pino está assinalado» sem ter
                         # chamado ferramenta nenhuma com sucesso. Uma vez por pedido, a resposta é descartada e o modelo é avisado.
                         unbacked = bool(agent_ctx.get('on')) and not unbacked_nudged and not echoed and unbacked_claims.unbacked(reply, steps)
-                        if stall_nudges < 2 and tools and (echoed or pending or claimed or unbacked):
+                        # (5) visto a 31/12/2026 em conversa por voz: «não tenho acesso a ferramentas de previsão meteorológica» com
+                        # pesquisar_web na lista. Uma vez por pedido, a recusa é descartada e o modelo é mandado usar a ferramenta.
+                        refused = bool(agent_ctx.get('on')) and not refusal_nudged and not unbacked_nudged and not echoed and not unbacked and unbacked_claims.refused(reply, steps, tools)
+                        if stall_nudges < 2 and tools and (echoed or pending or claimed or unbacked or refused):
                             stall_nudges += 1
-                            if (echoed or (unbacked and not claimed)) and parts and parts[-1] == res.get('content'):
+                            if (echoed or ((unbacked or refused) and not claimed)) and parts and parts[-1] == res.get('content'):
                                 parts.pop()   # a cópia dos registos não é resposta: não fica na conversa
-                                if unbacked and not echoed:
+                                if (unbacked or refused) and not echoed:
                                     release(deliver=False)   # e o que ficou retido dela não se mostra nem se diz
                             model_messages.append(dict(role='assistant', content='(resposta sem conteúdo útil)' if echoed else reply))
                             if echoed:
@@ -742,6 +747,9 @@ class ChatApi:
                             elif unbacked:
                                 unbacked_nudged = True
                                 nudge = unbacked_claims.NUDGE
+                            elif refused:
+                                refusal_nudged = True
+                                nudge = unbacked_claims.DENY_NUDGE % unbacked_claims.web_tool(tools)
                             else:
                                 nudge = ('Paraste sem chamar ferramentas, mas a lista de tarefas ainda tem por concluir:\n- ' + '\n- '.join(pending[:12])[:2000] +
                                          '\nContinua já com a próxima, chamando as ferramentas necessárias. Se o trabalho está de facto terminado, marca as tarefas como '
@@ -750,6 +758,7 @@ class ChatApi:
                             steps.append(dict(kind='tool', title='agente retomado', body=('O modelo respondeu com uma cópia de registos antigos em vez de trabalhar' if echoed else
                                               'O modelo escreveu que pedia ajuda mas não chamou a ferramenta: nenhum pedido saiu' if claimed else
                                               'O modelo disse que fez ou encontrou algo sem nenhuma ferramenta executada com sucesso' if unbacked else
+                                              'O modelo disse que não tinha acesso, tendo a pesquisa na internet à mão' if refused else
                                               'O modelo parou com %d tarefa(s) por concluir' % len(pending)) + '; foi avisado e o pedido continuou (%d/2).' % stall_nudges, ok=True))
                             continue
                         # acabou com a lista que fez NESTE pedido por concluir, e sem ser para perguntar nada: conta como falha (failure_log)

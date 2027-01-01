@@ -1,3 +1,3 @@
-VERSION = '0.7.97'
+VERSION = '0.7.98'
 APP_NAME = 'MeisterCode'
 APP_MUTEX = 'MeisterIAIDE.Desktop'

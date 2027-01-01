@@ -258,6 +258,50 @@ class FolderTests(unittest.TestCase):
         self.assertTrue(unbacked_claims.unbacked("Está feito.", [dict(kind="checkpoint", title="Checkpoint externo", ok=True), dict(kind="mcp", title="x", ok=False)]), "checkpoints e falhas não provam nada")
         self.assertFalse(unbacked_claims.unbacked("Está feito.", [dict(kind="mcp", title="boardview_mostrar", ok=True)]))
 
+    REFUSAL = "Não tenho acesso a ferramentas de previsão meteorológica — não consigo ver o tempo em tempo real."
+
+    def test_false_refusal_is_discarded_and_the_model_is_sent_to_search(self):
+        """Visto a 31/12/2026, em conversa por voz: o modelo local disse que não tinha ferramentas para ver o tempo, com
+        pesquisar_web na lista; o utilizador teve de lhe lembrar que já o tinha feito."""
+        self.fake_model()
+        calls = []
+        def adapter(provider, model, messages, tools, params):
+            calls.append(messages[:])
+            self.assertIn("pesquisar_web", {t["function"]["name"] for t in tools})
+            if len(calls) == 1:
+                return {"content": self.REFUSAL, "tool_calls": []}
+            if len(calls) == 2:
+                raw = {"role": "assistant", "content": None, "tool_calls": [{"id": "w1", "type": "function", "function": {"name": "pesquisar_web", "arguments": json.dumps({"consulta": "tempo Porto hoje"})}}]}
+                return {"content": "", "raw_message": raw, "tool_calls": [{"id": "w1", "name": "pesquisar_web", "arguments": {"consulta": "tempo Porto hoje"}}]}
+            return {"content": "No Porto chove e estão 12 graus.", "tool_calls": []}
+        found = [dict(titulo="Tempo no Porto", excerto="chuva fraca, 12 °C", url="https://example.com/porto")]
+        with patch("providers.get_chat_adapter", return_value=adapter), patch("web_search.search", return_value=found):
+            result = self.app.chat("Como é que vai estar o tempo para hoje, para o Porto em Portugal?")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("TENS pesquisar_web", calls[1][-1]["content"])
+        answer = self.last_answer()
+        self.assertNotIn("Não tenho acesso", answer.get("text", ""), "a recusa falsa não fica na conversa")
+        self.assertIn("12 graus", answer.get("text", ""))
+        self.assertTrue(any(s.get("title") == "pesquisar_web" and s.get("ok") for s in answer.get("steps") or []), answer.get("steps"))
+
+    def test_false_refusal_never_reaches_the_screen_or_the_voice(self):
+        shown, calls = self.streamed(["Boa pergunta. " + self.REFUSAL + " Vê no site do IPMA.", "Não consegui pesquisar: a pesquisa falhou."], "como vai estar o tempo no Porto?")
+        self.assertEqual(calls, 2, "uma vez por pedido")
+        self.assertNotIn("Não tenho acesso", shown)
+        self.assertNotIn("IPMA", shown)
+        self.assertIn("Não consegui pesquisar: a pesquisa falhou.", shown)
+
+    def test_only_refusals_about_what_the_internet_answers_count(self):
+        import unbacked_claims
+        web = [dict(function=dict(name="pesquisar_web"))]
+        for text in (self.REFUSAL, "Não tenho acesso ao tempo, mas deixo-te o melhor site para isso.", "Não consigo aceder à internet.", "Infelizmente não posso consultar dados atuais.", "Estou sem acesso à internet."):
+            self.assertTrue(unbacked_claims.refused(text, [], web), text)
+        for text in ("Não consegui assinalar: não tenho essa ferramenta.", "Não tenho ferramentas para assinalar pinos.", "Não consigo ver o ficheiro que referes; qual é o caminho?", "Não tenho a certeza, mas acho que foi em 1905.", "Vou ver o tempo para ti.", "Não tenho acesso à tua conta do banco."):
+            self.assertFalse(unbacked_claims.refused(text, [], web), text)
+        self.assertFalse(unbacked_claims.refused(self.REFUSAL, [], [dict(function=dict(name="ler_ficheiro"))]), "sem ferramenta de internet, a recusa é verdadeira")
+        self.assertFalse(unbacked_claims.refused("Não consigo ver o tempo de amanhã.", [dict(kind="tool", title="pesquisar_web", ok=True)], web), "já pesquisou: pode dizer o que não achou")
+
     def test_layout_documents_manifest_without_overwriting_user_file(self):
         directory = folder_tools.ensure_layout()
         self.assertIn("ferramenta.json", (directory / "LEIA-ME.md").read_text(encoding="utf-8"))

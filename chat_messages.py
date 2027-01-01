@@ -294,7 +294,9 @@ _AGENT_SYSTEM = (
     "nessa altura indica o caminho completo que a ferramenta devolveu. Se a ferramenta falhar ou não a tiveres, di-lo. "
     "Para procurar na internet, NUNCA inventes nem adivinhes endereços: se tiveres a ferramenta pesquisar_web ou web_search, usa-a; senão usa o "
     "browser (browser_abrir) com um URL de pesquisa de um motor de busca — por exemplo «https://duckduckgo.com/html/?q=» seguido "
-    "dos termos — lê a página de resultados e só depois abres os links reais que aparecerem; confirma que a página abriu antes de citar o que lá está."
+    "dos termos — lê a página de resultados e só depois abres os links reais que aparecerem; confirma que a página abriu antes de citar o que lá está. "
+    "O que muda de dia para dia (meteorologia, notícias, preços, resultados, horários, versões acabadas de sair) não o sabes de cor: "
+    "tendo uma destas ferramentas, pesquisa antes de responder, em vez de dizeres que não tens acesso."
 )
 
 # Sem isto o modelo só diz «não consigo gravar» e o utilizador fica sem saber porquê.
