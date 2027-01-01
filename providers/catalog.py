@@ -5,8 +5,7 @@ import re
 LABELS = {'chat': 'Chat', 'code': 'Código', 'image': 'Imagem', 'video': 'Vídeo',
           'audio': 'Áudio / voz', 'transcription': 'Transcrição', 'embeddings': 'Embeddings',
           'rerank': 'Reranking', 'decisions': 'Decisões', 'other': 'Outros'}
-ROUTES = {'chat': '/api/v1/chat/completions', 'image': '/api/v1/images',
-          'video': '/api/v1/videos', 'audio': '/api/v1/audio/speech'}
+ROUTES = {'chat': '/api/v1/chat/completions'}   # só a conversa vira modelo utilizável; as outras categorias servem para procurar no catálogo
 
 
 def normalize(item, kind):
@@ -38,8 +37,7 @@ def normalize(item, kind):
     context = item.get('context_length') or item.get('inputTokenLimit')
     if isinstance(context, int) and context > 0:
         defaults['context_window'] = context
-    voices = [v for v in (item.get('supported_voices') or []) if isinstance(v, str) and v.strip()][:300]  # cada modelo de voz tem as suas
-    return dict(id=mid, name=name, description=description[:1600], categories=categories or ['other'], voices=voices,
+    return dict(id=mid, name=name, description=description[:1600], categories=categories or ['other'],
                 types=types, input_modalities=inputs, output_modalities=outputs,
                 endpoints=endpoints, supported_parameters=item.get('supported_parameters') or [],
                 defaults=defaults, pricing=item.get('pricing') or {}, code_tag_inferred='code' in categories)
@@ -62,8 +60,6 @@ def merge(provider, catalog):
                 added += 1
             model['categories'] = entry['categories']
             model['supported_parameters'] = entry['supported_parameters']
-            if capability == 'audio' and entry.get('voices'):
-                model['voices'] = entry['voices']
             model['catalog_available'] = True
             for key, value in entry['defaults'].items():
                 model.setdefault('defaults', {}).setdefault(key, value)

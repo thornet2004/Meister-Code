@@ -24,8 +24,8 @@ import threading
 import time
 import uuid
 from agent_runtime import BUILD_CHILD_TOOLS, CHILD_TOOLS, READ_TOOLS
-from api_helpers import _resolve_in_scope, _TYPE_LABEL, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
-from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _media_command, _memory_system, perf_summary, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
+from api_helpers import _resolve_in_scope, _err, _error_turn, _fmt_exc, _now, _ok, _resolve_agent_model, _resolve_model
+from chat_messages import _accepts_images, _build_model_messages, _compact_command, _context_tokens, _data_url, _fit_context, MIDDLE_NOTE, TRIM_NOTE, PIN_LEAD, _pinned_request, _has_images, _load_conversation, _memory_system, perf_summary, _read_image_with_vision, _save_attachments, _save_conversation, _vision_model, _without_images
 from code_context import CodeIndex, Continuity
 from coding_tools import Checkpoints, digest as file_digest
 from command_jobs import listing as list_commands, load as load_command
@@ -37,7 +37,7 @@ from local_tools import GraphMemory, git_query, scoped_path, sqlite_run
 from pathlib import Path
 from read_ledger import ReadLedger
 from task_recovery import Journal, RESUMABLE, listing as list_turn_recovery, location as recovery_location
-from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, _TOOL_NAME_TO_CAP, code_handoff_tool, search_when_stuck, slim_tools
+from tool_catalog import AGENT_TOOLS, BRIEF_WINDOW, BROWSER_TOOLS, CODE_HANDOFF, CODING_TOOLS, LOCAL_TOOLS, RIG_TOOLS, SLIM_WINDOW, _AGENT_TOOL_NAMES, code_handoff_tool, search_when_stuck, slim_tools
 from workspace_snapshot import WorkspaceSnapshot
 import help_model
 import unbacked_claims
@@ -330,22 +330,13 @@ class ChatApi:
             self._active_contexts.add(token)
         try:
             _save_conversation(conv,meta_dir)
-            cmd = _media_command(user_text)
-            if cmd is not None:
-                capability, content = cmd
-                assistant = self._assistant_media_turn(cfg, capability, content, meta_dir, output_dir)
-                conv.append(assistant)
-                _save_conversation(conv, meta_dir)
-                self._touch_conversation(cfg, user_text)
-                return _ok()
 
             provider, model = _resolve_agent_model(cfg,cfg.get('preferences',{}).get('agent_profile','build'))
             if provider is None or model is None:
                 # Nada é escolhido pela app (decisão do user, 24/11/2026): sem modelo de conversa, diz-se onde o escolher.
                 msg = (
                     "Não há modelo de conversa escolhido. Escolhe um em «💬 Conversa», por baixo da caixa de mensagem: "
-                    "é ele que interpreta os pedidos e chama os modelos de imagem, vídeo e áudio. "
-                    "Em alternativa, usa /imagem, /video ou /audio para gerar diretamente."
+                    "é ele que interpreta os pedidos."
                 )
                 mine = rig.find(cfg) or {}
                 if mine.get('base_url') and not mine.get('enabled'):
@@ -384,7 +375,7 @@ class ChatApi:
                     pass
             tools = self._slim_for_model(model, all_tools, conv, agent_ctx)
             # Modelo de «💻 Código»: o da conversa interpreta o pedido e passa-lhe o trabalho de programar, tal como chama os de
-            # imagem, vídeo e áudio. Sem um escolhido (ou sendo o mesmo), é o da conversa que programa.
+            # Sem um escolhido (ou sendo o mesmo), é o da conversa que programa.
             code_provider, code_model = (None, None) if agent_ctx.get('readonly') else _resolve_model(cfg, 'code')
             if code_model is not None and (code_provider['id'], code_model['id']) != (provider['id'], model['id']):
                 tools = [*tools, code_handoff_tool(code_model.get('name') or code_model['id'])]
@@ -1438,13 +1429,11 @@ class ChatApi:
             return result
         if name == 'peca_openscad':
             return self._build_scad(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
-        if name in MODEL3D_TOOLS:
-            return self._generate_model3d(cfg, tc.get('arguments') or {}, generated, steps, agent_ctx, meta_dir, output_dir)
         if name in CODING_TOOLS:
             return self._dispatch_coding_tool(name,tc.get('arguments') or {},agent_ctx,steps)
         if name in _AGENT_TOOL_NAMES:
             return self._dispatch_agent_tool(name, tc.get("arguments", {}) or {}, agent_ctx, steps)
-        return self._dispatch_media_tool(cfg, tc, generated, meta_dir, output_dir)
+        return 'Ferramenta desconhecida: %s' % name
 
     def _capture_mcp_images(self,result,generated,meta_dir,output_dir):
         """Binary stays on disk and in multimodal messages, never tool logs."""
@@ -1798,53 +1787,6 @@ class ChatApi:
             steps.append({"kind":"tool","title":name,"body":str(exc),"ok":False})
             return json.dumps({"error":str(exc)},ensure_ascii=False)
 
-    def _generate_model3d(self, cfg, args, generated, steps, agent_ctx, meta_dir, output_dir) -> str:
-        """``gerar_modelo_3d``: pede a peça à rig, grava o STL na pasta do projecto e mostra a pré-visualização na conversa."""
-        import model3d
-        try:
-            if not agent_ctx.get('on'):
-                raise ValueError('Modo agente desativado.')
-            where = work_reports.target(cfg)
-            if not where:
-                raise ValueError('A rig não está ligada.')
-            description, source, image = str(args.get('descricao') or '').strip()[:1200], str(args.get('imagem') or '').strip(), None
-            if not description and not source:
-                raise ValueError('Falta a descrição ou a imagem da peça.')
-            try:
-                height = float(args.get('altura_mm') or 100)
-            except (TypeError, ValueError):
-                raise ValueError('A altura tem de ser um número de milímetros.') from None
-            if not 5 <= height <= 500:
-                raise ValueError('A altura tem de estar entre 5 e 500 mm.')
-            context = {**agent_ctx, 'base': str(output_dir)}
-            if source:
-                path = scoped_path(source, context)
-                if not path.is_file() or path.suffix.lower() not in ('.png', '.jpg', '.jpeg', '.webp'):
-                    raise ValueError('Não encontrei essa imagem (PNG, JPEG ou WebP): ' + source)
-                if path.stat().st_size > model3d.MAX_IMAGE:
-                    raise ValueError('A imagem é grande demais (máximo 12 MB).')
-                image = path.read_bytes()
-            name = model3d.file_name(args.get('nome'), Path(source).stem if source else description)
-            folder = Path(output_dir)
-            if not self._approve('write', 'Gerar um modelo 3D na rig', '%s\n→ %s (%g mm de altura)' % (source or description, model3d.free_path(folder, name), height), agent_ctx):
-                raise ValueError('Modelo 3D recusado pelo utilizador.')
-            data, preview, info = model3d.generate(where, description, image, height, self._cancel_chat.is_set)
-            folder.mkdir(parents=True, exist_ok=True)
-            target = model3d.free_path(folder, name)
-            target.write_bytes(data)
-            result = dict(ok=True, ficheiro=str(target), **model3d.summary(info))
-            if preview:
-                entry = storage.save_media([preview], dict(prompt='Pré-visualização de ' + target.name, provider_name='Rig'), str(output_dir), meta_dir, ext='png')[0]
-                entry['mcp_preview'] = True   # vai também ao modelo, se ele lê imagens: confere a peça antes de a dar por boa
-                generated.append(entry)
-                result['nota'] = 'A pré-visualização (a imagem de origem e a peça vista de três lados) já aparece na conversa.'
-            text = json.dumps(result, ensure_ascii=False)
-            steps.append(dict(kind='tool', title='gerar_modelo_3d', body=text[:2000], ok=True))
-            return text
-        except (ValueError, OSError, model3d.Model3dError) as exc:
-            steps.append(dict(kind='tool', title='gerar_modelo_3d', body=str(exc), ok=False))
-            return 'Erro em gerar_modelo_3d: %s' % exc
-
     def _build_scad(self, cfg, args, generated, steps, agent_ctx, meta_dir, output_dir) -> str:
         """``peca_openscad``: a rig compila e mede um ``.scad`` do projecto; o STL fica ao lado e a vista aparece na conversa."""
         import model3d
@@ -1888,19 +1830,3 @@ class ChatApi:
         except (ValueError, OSError, model3d.Model3dError) as exc:
             steps.append(dict(kind='tool', title='peca_openscad', body=str(exc), ok=False))
             return 'Erro em peca_openscad: %s' % exc
-
-    def _dispatch_media_tool(self, cfg, tool_call, generated, meta_dir, output_dir) -> str:
-        name = tool_call.get("name", "")
-        cap = _TOOL_NAME_TO_CAP.get(name)
-        if cap is None:
-            return f"Ferramenta desconhecida: {name}"
-        args = tool_call.get("arguments", {}) or {}
-        content = (args.get("prompt") or args.get("texto") or args.get("text") or args.get("input") or "").strip()
-        if not content:
-            return "Nenhum texto fornecido à ferramenta."
-        try:
-            entries = self._run_configured(cfg, cap, content, meta_dir, output_dir)
-            generated.extend(entries)
-            return f"Gerei {len(entries)} {_TYPE_LABEL[cap]}(s) para: {content}"
-        except providers.ProviderError as exc:
-            return f"Erro ao gerar {_TYPE_LABEL[cap]}: {exc}"

@@ -208,7 +208,7 @@ class ProvidersApi:
             preferences = cfg.setdefault('preferences', {})
             if provider['enabled']:
                 # Modo local: a conversa e os subagentes passam todos para a rig. O que estava escolhido nos
-                # provedores online fica guardado para voltar tal e qual. Imagem, vídeo e áudio não mudam.
+                # provedores online fica guardado para voltar tal e qual.
                 if not was:
                     provider['previous'] = dict(chat=cfg.get('chat') or {}, agent_models=preferences.get('agent_models') or {})
                 current = cfg.get('chat') or {}
@@ -309,7 +309,7 @@ class ProvidersApi:
             model_id = (model.get("id") or "").strip()
             if not model_id:
                 return _err("O modelo precisa de um ID.")
-            mtype = (model.get("type") or "image").strip()
+            mtype = (model.get("type") or "chat").strip()
             if mtype not in MODEL_TYPES:
                 return _err(f"Tipo de modelo inválido: '{mtype}'.")
             if not providers.family_caps(provider['kind']).get(mtype):return _err('Este adaptador não suporta '+mtype+'.')
@@ -328,33 +328,6 @@ class ProvidersApi:
             )
             if not (cfg.get(mtype) or {}).get("model_id"):
                 cfg[mtype] = {"provider_id": provider_id, "model_id": model_id}
-            config.save_config(cfg)
-            return self.get_state()
-        except Exception as exc:  # noqa: BLE001
-            return _err(_fmt_exc(exc))
-
-    def set_model_voice(self, provider_id: str, model_id: str, voice: str = '') -> dict:
-        """Escolhe a voz de um modelo de áudio (fica nos ``defaults`` do modelo). Vazia = a primeira do modelo."""
-        try:
-            cfg = config.load_config()
-            provider = _find_provider(cfg, provider_id)
-            model = _find_model(provider, model_id, 'audio') if provider else None
-            if model is None:
-                return _err('Modelo de áudio não encontrado.')
-            voice = voice.strip() if isinstance(voice, str) else ''
-            if len(voice) > 80:
-                return _err('Nome de voz demasiado comprido.')
-            known = [v for v in (model.get('voices') or []) if isinstance(v, str)]
-            if voice and known:
-                match = next((v for v in known if v.lower() == voice.lower()), None)
-                if match is None:
-                    return _err('Este modelo não tem a voz «%s».' % voice)
-                voice = match
-            defaults = dict(model.get('defaults') or {})
-            defaults.pop('voice', None)
-            if voice:
-                defaults['voice'] = voice
-            model['defaults'] = defaults
             config.save_config(cfg)
             return self.get_state()
         except Exception as exc:  # noqa: BLE001

@@ -116,27 +116,6 @@ class StorageAndScopeTests(unittest.TestCase):
         self.assertEqual(config.load_config()["chat"], {})
         self.assertTrue(self.app.set_model("chat", "p", "txt")["ok"])
 
-    def test_generate_passes_explicit_params_over_defaults(self):
-        cfg = config.load_config()
-        cfg["providers"] = [{
-            "id": "p", "name": "P", "kind": "openrouter",
-            "models": [{"id": "tts", "type": "audio", "name": "TTS", "defaults": {"voice": "alloy"}}],
-        }]
-        cfg["audio"] = {"provider_id": "p", "model_id": "tts"}
-        seen = {}
-
-        def adapter(provider, model, content, params):
-            seen.update(params)
-            return [b"audio"], {"ext": "mp3"}
-
-        with patch("providers.get_adapter", return_value=adapter), \
-                patch("storage.save_media", return_value=[{"path": str(self.root / "a.mp3"), "media": "audio"}]):
-            entries = self.app._run_configured(
-                cfg, "audio", "ola", self.root, self.root, {"voice": "nova"}
-            )
-        self.assertEqual(seen["voice"], "nova")
-        self.assertEqual(len(entries), 1)
-
 
 if __name__ == "__main__":
     unittest.main()

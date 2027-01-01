@@ -1,5 +1,4 @@
-"""``gerar_modelo_3d``: a peça pedida à rig chega ao projecto inteira, sem apagar outra e com os avisos."""
-import base64
+"""``peca_openscad``: a peça compilada na rig chega ao projecto inteira e sem apagar outra."""
 import json
 import tempfile
 import threading
@@ -9,8 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import model3d
-import task_recovery
 import tool_catalog
 from api import Api
 
@@ -70,65 +67,11 @@ class Model3dTests(unittest.TestCase):
         self.folder.mkdir()
         self.meta = Path(tmp.name) / "meta"
         self.meta.mkdir()
-        fast = patch.object(model3d, "EVERY", 0)
-        fast.start()
-        self.addCleanup(fast.stop)
 
     def rig(self, **options):
         rig = FakeRig(**options)
         self.addCleanup(rig.close)
         return rig
-
-    def run_tool(self, rig, args, approve=True, on=True):
-        me = SimpleNamespace(_approve=lambda *a: approve, _cancel_chat=threading.Event())
-        generated, steps = [], []
-        with patch("work_reports.target", return_value=rig.where if rig else None):
-            text = Api._generate_model3d(me, {}, args, generated, steps, dict(on=on, scope="project"), self.meta, self.folder)
-        return text, generated, steps
-
-    def test_a_description_becomes_an_stl_in_the_project_with_a_preview_and_warnings(self):
-        rig = self.rig()
-        (self.folder / "mocho.stl").write_bytes(b"a peca de ontem")
-        text, generated, steps = self.run_tool(rig, dict(descricao="an owl", altura_mm=80, nome="mocho.stl"))
-        result = json.loads(text)
-        self.assertEqual(rig.received, [("/modelo3d", "Bearer chave-secreta", dict(altura=80.0, descricao="an owl"))])
-        self.assertEqual(Path(result["ficheiro"]).name, "mocho-2.stl")
-        self.assertEqual((self.folder / "mocho-2.stl").read_bytes(), STL)
-        self.assertEqual((self.folder / "mocho.stl").read_bytes(), b"a peca de ontem", "nunca se escreve por cima")
-        self.assertEqual(result["medidas_mm"], [60.0, 41.5, 100.0])
-        self.assertIn("OCA", result["avisos"][0])
-        self.assertEqual((len(generated), generated[0]["media"], generated[0]["mcp_preview"]), (1, "image", True))
-        self.assertTrue(steps[0]["ok"])
-        self.assertNotIn("chave-secreta", text + json.dumps(steps))
-
-    def test_an_image_of_the_project_is_sent_and_one_outside_is_not(self):
-        rig = self.rig(waits=0)
-        (self.folder / "gato.png").write_bytes(PNG)
-        text, _generated, _steps = self.run_tool(rig, dict(imagem="gato.png"))
-        self.assertEqual(Path(json.loads(text)["ficheiro"]).name, "gato.stl")
-        self.assertEqual(rig.received[0][2], dict(altura=100.0, imagem=base64.b64encode(PNG).decode()))
-        (self.folder.parent / "fora.png").write_bytes(PNG)
-        self.assertIn("fora da pasta", self.run_tool(rig, dict(imagem="../fora.png"))[0])
-        self.assertEqual(len(rig.received), 1)
-
-    def test_refusals_and_failures_leave_no_file_behind(self):
-        cut = self.rig(waits=0, stl=STL[:-10])
-        cases = [(self.rig(), dict(descricao="x"), dict(approve=False), "recusado"),
-                 (self.rig(), dict(descricao="x"), dict(on=False), "agente"),
-                 (self.rig(), {}, {}, "Falta"),
-                 (self.rig(), dict(descricao="x", altura_mm=9000), {}, "500 mm"),
-                 (self.rig(), dict(descricao="x", altura_mm="nan"), {}, "500 mm"),
-                 (None, dict(descricao="x"), {}, "não está ligada"),
-                 (self.rig(post=404), dict(descricao="x"), {}, "porteiro"),
-                 (self.rig(post=429), dict(descricao="x"), {}, "cheia"),
-                 (self.rig(final=500, message="faltou memória"), dict(descricao="x"), {}, "faltou memória"),
-                 (cut, dict(descricao="x"), {}, "inteiro")]
-        for rig, args, options, expected in cases:
-            text, generated, steps = self.run_tool(rig, args, **options)
-            self.assertTrue(text.startswith("Erro em gerar_modelo_3d"), text)
-            self.assertIn(expected, text)
-            self.assertFalse(generated or steps[0]["ok"])
-        self.assertEqual(list(self.folder.iterdir()), [])
 
     def build(self, rig, args, approve=True, on=True):
         me = SimpleNamespace(_approve=lambda *a: approve)
@@ -171,37 +114,24 @@ class Model3dTests(unittest.TestCase):
             self.assertIn(expected, text)
         self.assertEqual(list(self.folder.glob("*.stl")), [])
 
-    def test_stop_button_ends_the_wait(self):
-        with self.assertRaisesRegex(model3d.Model3dError, "Parado"):
-            model3d.generate(self.rig(waits=999).where, "x", cancelled=lambda: True)
-
-    def test_names_are_always_plain_files(self):
-        for given, expected in (("../../x/dragão azul.STL", "dragão-azul"), ("", "peca"), ("***", "peca"), ("con", "peca-con"), (r"C:\a\b.stl", "b")):
-            self.assertEqual(model3d.file_name(given), expected)
-
     def test_only_offered_when_the_rig_can_do_it_and_the_request_is_about_it(self):
         with patch("work_reports.target", return_value=None):
-            self.assertNotIn("gerar_modelo_3d", self.offered())
+            self.assertNotIn("peca_openscad", self.offered())
         with patch("work_reports.target", return_value=("http://x", "k")):
-            self.assertLessEqual({"gerar_modelo_3d", "peca_openscad"}, self.offered())
-            self.assertNotIn("gerar_modelo_3d", self.offered(on=False))
-            self.assertNotIn("gerar_modelo_3d", self.offered(readonly=True))
+            self.assertIn("peca_openscad", self.offered())
+            self.assertNotIn("gerar_modelo_3d", self.offered(), "saiu na 0.7.96")
+            self.assertNotIn("peca_openscad", self.offered(on=False))
         tools = list(tool_catalog.MODEL3D_TOOLS.values())
         self.assertEqual(tool_catalog.slim_tools(tools, "corrige o erro no jogo")[0], [])
-        for text in ("faz um dragão em 3D", "quero um STL", "algo para imprimir na impressora", "um suporte de 40 mm com furos para parafusos"):
+        for text in ("quero um STL", "algo para imprimir na impressora", "um suporte de 40 mm com furos para parafusos"):
             self.assertEqual(tool_catalog.slim_tools(tools, text)[0], tools, text)
-        self.assertEqual(tool_catalog.slim_tools(tools, "e agora maior", {"gerar_modelo_3d"})[0], tools)
+        self.assertEqual(tool_catalog.slim_tools(tools, "e agora maior", {"peca_openscad"})[0], tools)
 
     def offered(self, **ctx):
         me = SimpleNamespace(_rig_tools_available=lambda cfg: False, _window=None, _mcp=SimpleNamespace(tools=lambda *a, **k: []),
                              _library_filter_tools=lambda t: t, _semantic_filter_tools=lambda cfg, ctx, t: t)
         with patch("config.resolve_context", return_value=(self.meta, self.folder)), patch("folder_tools.scan", return_value=[]):
             return {t["function"]["name"] for t in Api._available_tools(me, dict(providers=[]), {"on": True, **ctx})}
-
-    def test_a_resumed_request_does_not_pay_for_the_same_piece_twice(self):
-        call = dict(id="1", name="gerar_modelo_3d", arguments=dict(descricao="x"))
-        journal = SimpleNamespace(load=lambda: dict(attempt=2, actions=[dict(fingerprint=task_recovery.fingerprint(call), attempt=1, state="returned")]))
-        self.assertTrue(task_recovery.Journal.previous_effect(journal, call))
 
 
 if __name__ == "__main__":

@@ -1,15 +1,13 @@
 """Registo de adaptadores de provedores por `kind` (família).
 
-Cada família de provedor pode oferecer duas capacidades:
-  - "image": gerar(provider, model, prompt, params) -> (bytes PNG[], meta)
+Cada família de provedor oferece a conversa:
   - "chat":  chat(provider, model, messages, tools, params) -> dict normalizado
 
-Assim um único provedor (ex.: OpenRouter) serve modelos de chat e de imagem
-com a mesma chave. Cada *modelo* tem um campo `type` ("chat" ou "image") que
-diz para que serve.
+A geração de imagem, vídeo e áudio saiu na 0.7.97; com ela saíram as famílias que só serviam para isso
+(Replicate, fal.ai, Kie.ai).
 
 Acrescentar um provedor do mesmo tipo é só config (pela UI). Uma família nova
-é um módulo com `gerar`/`chat` registado aqui — o resto da app não muda.
+é um módulo com `chat` registado aqui — o resto da app não muda.
 """
 
 from __future__ import annotations
@@ -18,35 +16,28 @@ from typing import Callable
 
 from . import openrouter
 from . import multi
-from . import media_tasks
 from .base import ProviderError
 
 __all__ = [
     "ProviderError",
     "get_adapter",
-    "get_image_adapter",
     "get_chat_adapter",
     "available_kinds",
     "family_caps",
     "CAP_FUNCS",
+    "known",
 ]
 
 # capacidade -> nome da função no módulo da família
 CAP_FUNCS = {
-    "image": "image",
     "chat": "chat",
-    "video": "video",
-    "audio": "audio",
 }
 
 # família -> capacidades
 _FAMILIES: dict[str, dict] = {
     "openrouter": {
         "label": "OpenRouter",
-        "image": openrouter.gerar,
         "chat": openrouter.chat,
-        "video": openrouter.gerar_video,
-        "audio": openrouter.gerar_audio,
     },
     'openai':{'label':'OpenAI','chat':multi.openai},
     'anthropic':{'label':'Anthropic','chat':multi.anthropic},
@@ -59,8 +50,6 @@ _FAMILIES: dict[str, dict] = {
     'cometapi':{'label':'CometAPI','chat':multi.compatible},
     'apimart':{'label':'APIMart','chat':multi.compatible},
     'openai-compatible':{'label':'OpenAI compatível','chat':multi.compatible},
-    # imagem e vídeo por tarefa (sem conversa)
-    **media_tasks.FAMILIES,
 }
 
 # kinds antigos/alternativos -> família
@@ -83,23 +72,16 @@ def _family(kind: str) -> dict:
 
 
 _CAP_LABEL = {
-    "image": "gera imagens",
     "chat": "suporta chat de texto",
-    "video": "gera vídeo",
-    "audio": "gera áudio",
 }
 
 
 def get_adapter(kind: str, capability: str) -> Callable:
-    """Devolve a função de uma capacidade ('image'|'chat'|'video'|'audio')."""
+    """Devolve a função de uma capacidade (só há 'chat')."""
     fn = _family(kind).get(capability)
     if fn is None:
         raise ProviderError(f"O provedor '{kind}' não {_CAP_LABEL.get(capability, capability)}.")
     return fn
-
-
-def get_image_adapter(kind: str) -> Callable:
-    return get_adapter(kind, "image")
 
 
 def get_chat_adapter(kind: str) -> Callable:
@@ -118,13 +100,18 @@ def available_kinds() -> list[str]:
 
 
 def family_caps(kind: str) -> dict:
-    """Diz que capacidades a família suporta (chat/image/video/audio)."""
+    """Diz que capacidades a família suporta."""
     fam = _family(kind)
     return {cap: cap in fam for cap in CAP_FUNCS}
 
-def provider_presets():return {**multi.PRESETS,**media_tasks.PRESETS}
+def known(kind: str) -> bool:
+    """Se a app ainda sabe falar com este tipo de provedor."""
+    return _ALIASES.get(kind, kind) in _FAMILIES
 
-def list_models(provider):return media_tasks.models(provider) if provider.get('kind') in media_tasks.KINDS else multi.models(provider)
+
+def provider_presets():return dict(multi.PRESETS)
+
+def list_models(provider):return multi.models(provider)
 
 def interruption(result):
     """Known terminal conditions must not become successful task completions."""

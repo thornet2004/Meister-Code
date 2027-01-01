@@ -23,7 +23,7 @@ function cacheEls() {
   el.sidebarSearch = $("#sidebar-search");
   el.agentBadge = $("#agent-badge");
   el.providersList = $("#providers-list");
-  el.slots = { chat: $("#sel-chat"), code: $("#sel-code"), image: $("#sel-image"), video: $("#sel-video"), audio: $("#sel-audio"), help: $("#sel-help") };
+  el.slots = { chat: $("#sel-chat"), code: $("#sel-code"), help: $("#sel-help") };
   el.chat = $("#chat");
   el.composer = $("#composer");
   el.attachments = $("#attachments");
@@ -205,7 +205,6 @@ function bindEvents() {
   };
   window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", applyTheme);
   for (const slot of MODEL_SLOTS) el.slots[slot].addEventListener("change", () => onSlotChange(slot));
-  $("#sel-voice").addEventListener("change", onVoiceChange);
   el.sidebarSearch.addEventListener("input", () => {
     sidebarQuery = el.sidebarSearch.value.trim().toLowerCase();
     renderProjects();
@@ -377,7 +376,7 @@ function applyState(res) {
   state.selections = res.selections || state.selections;
   if (res.preferences) state.preferences = res.preferences;
   if (res.rig) state.rig = res.rig;
-  // Online ou local: em modo local só se veem os modelos da rig — os online (conversa, imagem, vídeo e áudio) nem
+  // Online ou local: em modo local só se veem os modelos da rig — os online nem
   // aparecem, para não induzir em erro (pedido do user, 24/11/2026). As Configurações listam sempre os online (allProviders).
   state.allProviders = state.providers;
   state.providers = state.rig && state.rig.enabled

@@ -360,8 +360,9 @@ class ContextTests(unittest.TestCase):
 
     def test_picker_type_is_remembered(self):
         self.assertFalse(self.app.set_preference('picker_type', 'inventado')['ok'])
-        self.assertEqual(self.app.set_preference('picker_type', 'image')['preferences']['picker_type'], 'image')
-        self.assertEqual(self.app.get_state()['preferences']['picker_type'], 'image')
+        self.assertFalse(self.app.set_preference('picker_type', 'image')['ok'], 'a geração de imagem saiu na 0.7.97')
+        self.assertEqual(self.app.set_preference('picker_type', 'code')['preferences']['picker_type'], 'code')
+        self.assertEqual(self.app.get_state()['preferences']['picker_type'], 'code')
 
     def test_agent_name_for_voice_is_trimmed_and_limited(self):
         """Nome por que o agente responde na conversa por voz (pedido do user, 24/11/2026)."""

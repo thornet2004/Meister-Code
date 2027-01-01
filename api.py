@@ -1,10 +1,7 @@
 """Classe `Api` exposta ao JavaScript via pywebview (`js_api`).
 
-Chat multimodal com quatro capacidades por modelo + MODO AGENTE:
-  - "chat"  : texto / multimodal (/chat/completions)   [programar entra aqui]
-  - "image" : geração de imagem (/images)
-  - "video" : geração de vídeo  (/videos, assíncrono)
-  - "audio" : geração de fala    (/audio/speech)
+Conversa com modelos de texto (que também leem imagens, se o modelo souber) + MODO AGENTE.
+A geração de imagem, vídeo e áudio saiu na 0.7.97.
 
 Modo agente (opcional, ligado nas Configurações): o modelo de chat pode chamar
 ferramentas para mexer em ficheiros e correr comandos, à semelhança do Claude
@@ -63,7 +60,7 @@ from terminal_interactive import InteractiveShell
 from mcp_bridge import MCPManager
 from mcp_oauth import OAuthJobs
 import work_proof
-from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, _TOOLS, _AGENT_TOOLS
+from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, _AGENT_TOOLS
 from agent_runtime import PROFILES,READ_TOOLS,AgentTasks
 import project_validation
 import system_diagnostics
@@ -94,7 +91,6 @@ from api_helpers import (
     _sanitize_provider,
     _sanitize_project,
     _sanitize_conv,
-    _resolve_model,
     _open_in_file_manager,
     _fmt_exc,
 )
@@ -150,7 +146,8 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             projects = sorted(cfg.get("projects", []), key=lambda p: (not bool(p.get("pinned", False)), (p.get("name", "") or "").lower()))
             return _ok(
                 # a rig só entra na lista (e na barra de modelos) enquanto está ligada
-                providers=[_sanitize_provider(p) for p in cfg.get("providers", []) if not p.get("rig") or p.get("enabled")],
+                # um provedor só de imagem e vídeo (Replicate, fal.ai, Kie.ai) que uma configuração antiga ainda tenha não se mostra
+                providers=[_sanitize_provider(p) for p in cfg.get("providers", []) if providers.known(p.get("kind", "")) and (not p.get("rig") or p.get("enabled"))],
                 rig=rig.state(cfg),
                 projects=[_sanitize_project(p) for p in projects],
                 active_project_id=cfg.get("active_project_id", ""),
@@ -207,7 +204,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             if agent_ctx.get('on'):candidates += [*_AGENT_TOOLS.values(),*CODING_TOOLS.values(),*AGENT_TOOLS.values()]
             if agent_ctx.get('on') and knowledge.available(cfg,connect):candidates += [knowledge.definition(cfg)]
             return self._library_filter_tools(self._semantic_filter_tools(cfg, agent_ctx, [t for t in candidates if t['function']['name'] in READ_TOOLS]))
-        tools = [_TOOLS[cap] for cap in ("image", "video", "audio") if _resolve_model(cfg, cap)[0] is not None]
+        tools = []
         if agent_ctx["on"]:
             tools += list(_AGENT_TOOLS.values())
         tools += [tool for name, tool in LOCAL_TOOLS.items() if name != "git_consultar" or shutil.which("git")]
@@ -314,7 +311,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
                 except (TypeError,ValueError):return _err('Limite de pedidos de ajuda inválido.')
                 if value not in help_model.LIMITS:return _err('Limite de pedidos de ajuda inválido.')
             if key=='help_mode' and value not in ('takeover','advice'):return _err('Modo de ajuda inválido.')
-            if key=='picker_type' and value not in ('chat','code','image','video','audio'):return _err('Tipo de modelo inválido.')
+            if key=='picker_type' and value not in ('chat','code'):return _err('Tipo de modelo inválido.')
             if key == "mcp_profile" and value not in config.MCP_PROFILES:
                 return _err("Perfil de integrações inválido.")
             if key == "theme" and value not in ("system", "dark", "light"):

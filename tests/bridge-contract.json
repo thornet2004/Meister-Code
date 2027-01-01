@@ -262,16 +262,6 @@
   "defaults": [],
   "params": []
  },
- "generate": {
-  "defaults": [
-   "None"
-  ],
-  "params": [
-   "capability",
-   "prompt",
-   "params"
-  ]
- },
  "get_agent_recovery": {
   "defaults": [],
   "params": [
@@ -893,16 +883,6 @@
    "slot",
    "provider_id",
    "model_id"
-  ]
- },
- "set_model_voice": {
-  "defaults": [
-   "''"
-  ],
-  "params": [
-   "provider_id",
-   "model_id",
-   "voice"
   ]
  },
  "set_output_dir": {

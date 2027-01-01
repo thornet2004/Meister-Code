@@ -212,9 +212,6 @@ def default_config() -> dict:
         "output_dir": default_output_dir(),
         # Seleção atual de modelos por tipo: {"provider_id": ..., "model_id": ...}
         "chat": {},
-        "image": {},
-        "video": {},
-        "audio": {},
         "preferences": {
             # Se True, a app tenta usar o cofre do SO (keyring) para a chave.
             "use_keyring": False,

@@ -24,10 +24,11 @@ import config
 import providers
 
 # Tipos de modelo (== capacidades == slots de seleção na config).
-MODEL_TYPES = ("chat", "image", "video", "audio")
+MODEL_TYPES = ("chat",)   # imagem, vídeo e áudio saíram na 0.7.97 (pedido do user, 01/01/2027)
 # Seletores da barra de modelos: um por coisa. «code» é um modelo de conversa escolhido para programar (pedido do user,
 # 24/11/2026: «quero distinguir chat com código»); os outros coincidem com o tipo do modelo.
-MODEL_SLOTS = ("chat", "code", "image", "video", "audio", "help")
+MODEL_SLOTS = ("chat", "code", "help")
+# image/video/audio ficam só para dar nome a modelos que uma configuração antiga ainda tenha
 _TYPE_LABEL = {"chat": "chat", "code": "código", "image": "imagem", "video": "vídeo", "audio": "áudio", "help": "ajuda"}
 
 
@@ -76,9 +77,9 @@ def _sanitize_provider(provider: dict) -> dict:
             "defaults": m.get("defaults", {}),
             "categories": m.get("categories", []),
             "catalog_available": m.get("catalog_available", True),
-            **({"voices": m["voices"]} if m.get("type") == "audio" and m.get("voices") else {}),  # para o seletor de voz
         }
         for m in provider.get("models", [])
+        if m.get("type") in MODEL_TYPES   # os de imagem, vídeo e áudio que uma configuração antiga ainda tenha não se mostram
     ]
     return {
         "id": provider.get("id", ""),

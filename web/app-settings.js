@@ -179,7 +179,7 @@ function renderRig() {
   $("#source-online").checked = !local;
   for (const [section, off] of [[box, !local], [online, local]]) { section.inert = off; section.classList.toggle("section-off", off); }
   $("#source-hint").textContent = rig.enabled
-    ? "A conversa, o código e os subagentes correm na tua rig. Os modelos online (imagem, vídeo e áudio incluídos) ficam de fora até voltares a «Online»."
+    ? "A conversa, o código e os subagentes correm na tua rig. Os modelos online ficam de fora até voltares a «Online»."
     : rigDraft ? "Ainda não estás ligado à rig: escreve o endereço e a chave em baixo. Até a rig responder, nada muda na conversa."
     : "Tudo corre nos provedores online configurados em baixo.";
   const typing = box.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type !== "checkbox";
@@ -283,10 +283,10 @@ async function discoverModels(pid){
   $('#catalog-search').oninput=render;$('#catalog-category').onchange=render;render();
 }
 
-/* ---------------- Seletores: um por coisa (conversa, código, imagem, vídeo, áudio) ---------------- */
+/* ---------------- Seletores: um por coisa (conversa, código, ajuda) ---------------- */
 // Pedidos do user (24/11/2026): «quero ser eu a escolher os modelos para cada coisa» — nada é escolhido pela app; e «quero
 // distinguir chat com código». Cada campo mostra os modelos da sua categoria no catálogo do provedor.
-const MODEL_SLOTS = ["chat", "code", "image", "video", "audio", "help"];
+const MODEL_SLOTS = ["chat", "code", "help"];
 function slotModels(provider, slot, current) {
   const type = slot === "code" || slot === "help" ? "chat" : slot;
   // «Ajuda»: nunca um modelo da rig (ela só tem um carregado de cada vez; o apoio vem de outro provedor)
@@ -297,9 +297,6 @@ function slotModels(provider, slot, current) {
 }
 function fillModelPicker() {
   const local = !!(state.rig && state.rig.enabled);
-  // Modelos auxiliares (imagem/vídeo/áudio): escondem-se aos AMIGOS da rig (têm chave dela mas não são admin).
-  // O dono/admin vê-os em qualquer modo (online incluído), e quem não tem rig nenhuma também — é dono da sua app.
-  const admin = !(state.rig && state.rig.has_key && !state.rig.admin);
   for (const slot of MODEL_SLOTS) {
     const select = el.slots?.[slot];
     if (!select) continue;
@@ -323,11 +320,9 @@ function fillModelPicker() {
     select.disabled = modelPickerBusy || select.options.length <= 1;
     select.classList.toggle("unset", !select.value);
     // «Provedor local»: só se usam os modelos da rig; um campo sem modelos dela nem aparece, para não induzir em erro.
-    // Auxiliares (imagem/vídeo/áudio) escondem-se também a quem não é admin da rig.
     // Em modo local há UM seletor: o campo «Código» esconde-se (o backend também o ignora), porque passar o
     // trabalho a um segundo modelo obrigava a rig a trocar de modelo a meio do pedido.
-    const auxOnly = slot === "image" || slot === "video" || slot === "audio";
-    const hide = slot === "help" ? false : (local && (slot === "code" || select.options.length <= 1)) || (auxOnly && !admin);
+    const hide = slot === "help" ? false : (local && (slot === "code" || select.options.length <= 1));
     select.closest(".model-slot")?.classList.toggle("hidden", hide);
     const chosen = select.selectedOptions[0];
     select.title = select.value ? `${chosen.parentElement.label} · ${chosen.textContent}` : select.getAttribute("aria-label") + ": por escolher";
@@ -378,34 +373,6 @@ function fillModelPicker() {
     }
     notes.classList.toggle("hidden", !notes.children.length);
   }
-  const audio = state.selections.audio || {};
-  const owner = state.providers.find(provider => provider.id === audio.provider_id);
-  fillVoicePicker(slotModels(owner, "audio").find(model => model.id === audio.model_id) || null, audio.provider_id);
-}
-
-// Voz do modelo de áudio escolhido: cada modelo tem as suas (vêm do catálogo); sem lista, o seletor não aparece.
-function fillVoicePicker(model, pid) {
-  const select = $("#sel-voice");
-  if (!select) return;
-  const voices = model?.voices || [];
-  select.classList.toggle("hidden", !voices.length);
-  if (!voices.length) return;
-  const chosen = model.defaults?.voice || "";
-  select.replaceChildren(new Option(`🗣 Voz: ${voices[0]} (a primeira do modelo)`, ""));
-  for (const voice of voices) select.add(new Option("🗣 Voz: " + voice, voice));
-  if (chosen && !voices.some(voice => voice.toLowerCase() === chosen.toLowerCase())) select.add(new Option(`🗣 Voz: ${chosen} (escrita à mão)`, chosen));
-  select.value = voices.find(voice => voice.toLowerCase() === chosen.toLowerCase()) || chosen;
-  select.dataset.target = `${pid}::${model.id}`;
-  select.disabled = modelPickerBusy;
-}
-
-async function onVoiceChange() {
-  const select = $("#sel-voice");
-  const [pid, mid] = (select.dataset.target || "").split("::");
-  if (!pid || !mid) return;
-  const res = await call("set_model_voice", pid, mid, select.value);
-  if (!res.ok) { showError(res.error); fillModelPicker(); return; }
-  applyState(res);
 }
 
 async function onSlotChange(slot) {
@@ -483,55 +450,20 @@ function openAddModel(pid) {
   showModal({
     title: "Adicionar modelo",
     bodyHTML: `
-      <label class="field"><span>Tipo</span>
-        <select id="m-type">
-          <option value="chat">💬 Chat / código (texto · multimodal)</option>
-          <option value="image" selected>🖼️ Imagem</option>
-          <option value="video">🎬 Vídeo</option>
-          <option value="audio">🔊 Áudio (voz / TTS)</option>
-        </select>
-      </label>
-      <label class="field"><span>ID do modelo</span><input id="m-id" placeholder="ex.: black-forest-labs/flux-3-image" /></label>
-      <p class="hint">Replicate: dono/modelo (ou dono/modelo:versão). fal.ai: o caminho do modelo, como fal-ai/flux/schnell. Kie.ai: o nome que a página do modelo indica.</p>
+      <label class="field"><span>ID do modelo</span><input id="m-id" placeholder="ex.: anthropic/claude-sonnet-5" /></label>
       <label class="field"><span>Nome (opcional)</span><input id="m-name" placeholder="nome amigável" /></label>
       <details class="opt"><summary>Parâmetros por omissão (opcional)</summary>
-        <div class="field-row">
-          <label class="field"><span>Voz (áudio)</span><input id="m-voice" placeholder="vazio = a primeira voz do modelo" /></label>
-          <label class="field"><span>Resolução (vídeo)</span><input id="m-res" placeholder="720p" /></label>
-        </div>
-        <div class="field-row">
-          <label class="field"><span>Proporção (vídeo)</span><input id="m-aspect" placeholder="16:9" /></label>
-          <label class="field narrow"><span>Duração s (vídeo)</span><input id="m-dur" type="number" min="1" placeholder="4" /></label>
-        </div>
         <label class="field"><span>Janela de contexto em tokens (0 = sem limite na app)</span><input id="m-ctx" type="number" min="0" placeholder="128000" /></label>
-        <label class="field"><span>Parâmetros próprios do modelo, em JSON (Replicate, fal.ai, Kie.ai)</span><input id="m-input" placeholder='{"num_outputs": 1}' /></label>
       </details>`,
     onOk: async () => {
       const defaults = {};
-      const voice = $("#m-voice").value.trim();
-      const res_ = $("#m-res").value.trim();
-      const aspect = $("#m-aspect").value.trim();
-      const dur = parseInt($("#m-dur").value, 10);
       const ctx = parseInt($("#m-ctx").value, 10);
-      if (voice) defaults.voice = voice;
-      if (res_) defaults.resolution = res_;
-      if (aspect) defaults.aspect_ratio = aspect;
-      if (dur > 0) defaults.duration = dur;
       if (ctx >= 0) defaults.context_window = ctx;
-      const extra = $("#m-input").value.trim();
-      if (extra) {
-        let parsed = null;
-        try { parsed = JSON.parse(extra); } catch (e) { parsed = null; }
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { showError('Os parâmetros próprios do modelo têm de ser um objeto JSON, por exemplo {"num_outputs": 1}.'); return false; }
-        defaults.input = parsed;
-      }
-      const out = await call("add_model", pid, { id: $("#m-id").value, name: $("#m-name").value, type: $("#m-type").value, defaults });
+      const out = await call("add_model", pid, { id: $("#m-id").value, name: $("#m-name").value, type: "chat", defaults });
       if (!out.ok) { showError(out.error); return false; }
       applyState(out); return true;
     },
   });
-  const provider=state.providers.find(p=>p.id===pid),caps=state.kindCaps[provider?.kind];
-  if(caps){for(const option of $('#m-type').options)option.disabled=!caps[option.value];if(!caps[$('#m-type').value])$('#m-type').value=Object.keys(TYPE_LABEL).find(k=>caps[k])||'chat';}
 }
 
 // Lições que o modelo guardou (0.7.41): ver e apagar.

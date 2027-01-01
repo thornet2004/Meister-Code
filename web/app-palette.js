@@ -4,9 +4,6 @@
 
 /* ---------------- Paleta de comandos e atalhos ---------------- */
 const SLASH_COMMANDS = [
-  { cmd: "/imagem", label: "Imagem", hint: "Gerar uma imagem a partir de uma descrição", insert: "/imagem " },
-  { cmd: "/video", label: "Vídeo", hint: "Gerar um vídeo a partir de uma descrição", insert: "/video " },
-  { cmd: "/audio", label: "Áudio", hint: "Converter texto em fala", insert: "/audio " },
   { cmd: "/compact", label: "Compactar", hint: "Resumir as mensagens antigas", run: () => compactContext() },
   { cmd: "/nova", label: "Nova conversa", hint: "Começar uma conversa solta", run: () => createConversation() },
   { cmd: "/modelo", label: "Modelo", hint: "Escolher modelo nas Configurações", run: () => { document.querySelector("#btn-settings")?.click(); setTimeout(() => el.slots?.chat?.focus(), 150); } },

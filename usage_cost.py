@@ -141,4 +141,4 @@ def summary(cfg: dict, conversation: list, tasks: list | None = None) -> dict:
                 turns=counted, unknown_turns=unknown, prompt_tokens=entrada_total, completion_tokens=saida_total,
                 models=models, subagents=dict(usd=round(agents['usd'], 6), tasks=agents['tasks']),
                 note='Estimativa a partir dos tokens e dos preços conhecidos; a fatura do provedor prevalece. '
-                     'Não inclui geração de imagem, vídeo e áudio nem embeddings.')
+                     'Não inclui embeddings.')

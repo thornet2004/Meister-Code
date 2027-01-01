@@ -1,38 +1,18 @@
-"""Adaptador `openrouter-image`.
+"""Adaptador da OpenRouter: conversa (``chat``), com ou sem resposta a chegar aos poucos.
 
-Chama o endpoint de imagens da OpenRouter e devolve os PNG em bytes.
-
-Detalhes (conforme o spec, confirmados pelo utilizador):
-  - Endpoint: POST {base_url}/images
-  - Headers:  Authorization: Bearer <api_key>, Content-Type: application/json
-  - Body mínimo: { "model": "<id>", "prompt": "<texto>" }
-  - Resposta:  { "data": [ { "b64_json": "<base64 PNG>" }, ... ] }
-               (se vier "url" em vez de "b64_json", faz-se download)
-
-⚠️ Os nomes exatos dos campos de resolução / aspect ratio / nº de imagens
-NÃO estão confirmados. Por isso, por omissão enviamos só model + prompt.
-Os parâmetros extra só entram no body quando `params["_experimental"]` é True
-(a UI marca-os como experimentais). Assim é fácil ligá-los quando a doc
-confirmar os nomes, sem refazer o resto.
+A geração de imagem, vídeo e áudio saiu na 0.7.97.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
-import re
 import time
-from urllib.parse import urlsplit
 
 import requests
 
 from .base import ProviderError
 
-TIMEOUT = 180  # segundos; geração de imagens pode demorar
-CHAT_TIMEOUT = 300  # chat pode gerar imagens via tool, logo pode demorar mais
-AUDIO_TIMEOUT = 180
-VIDEO_SUBMIT_TIMEOUT = 60
+CHAT_TIMEOUT = 300
 VIDEO_POLL_INTERVAL = 6     # segundos entre verificações do estado
 VIDEO_MAX_WAIT = 480        # tempo máximo à espera de um vídeo
 
@@ -45,105 +25,6 @@ def _headers(api_key: str) -> dict:
         "HTTP-Referer": "https://localhost/gerador-imagens",
         "X-Title": "MeisterCode",
     }
-
-# Mapeia os nossos nomes de params -> nomes (prováveis) no body da OpenRouter.
-# São palpites; ligados só em modo experimental.
-_EXPERIMENTAL_FIELDS = {
-    "n": "n",
-    "resolution": "resolution",
-    "aspect_ratio": "aspect_ratio",
-}
-
-
-def gerar(provider: dict, model: dict, prompt: str, params: dict):
-    """Gera imagens. Devolve (lista de bytes PNG, metadados_extra)."""
-    api_key = (provider.get("api_key") or "").strip()
-    if not api_key:
-        raise ProviderError(
-            "Este provedor não tem chave de API definida. "
-            "Edita o provedor e adiciona a chave."
-        )
-
-    base_url = (provider.get("base_url") or "https://openrouter.ai/api/v1").rstrip("/")
-    url = f"{base_url}/images"
-
-    headers = _headers(api_key)
-
-    body = {"model": model.get("id", ""), "prompt": prompt}
-
-    params = params or {}
-    if params.get("_experimental"):
-        for nosso_nome, nome_api in _EXPERIMENTAL_FIELDS.items():
-            valor = params.get(nosso_nome)
-            if valor not in (None, "", []):
-                body[nome_api] = valor
-
-    try:
-        resp = requests.post(url, json=body, headers=headers, timeout=TIMEOUT)
-    except requests.Timeout:
-        raise ProviderError(f"Tempo esgotado ({TIMEOUT}s) ao contactar {url}.")
-    except requests.RequestException as exc:
-        raise ProviderError(f"Falha de ligação a {url}: {exc}")
-
-    if not resp.ok:
-        corpo = resp.text or "(sem corpo)"
-        if len(corpo) > 2000:
-            corpo = corpo[:2000] + "… (truncado)"
-        raise ProviderError(
-            f"Erro HTTP {resp.status_code} de {url}:\n{corpo}"
-        )
-
-    try:
-        payload = resp.json()
-    except ValueError:
-        raise ProviderError(
-            "A resposta não é JSON válido:\n" + (resp.text or "(vazio)")[:2000]
-        )
-
-    data = payload.get("data")
-    if not isinstance(data, list) or not data:
-        raise ProviderError(
-            "Resposta sem imagens (campo 'data' vazio ou ausente):\n"
-            + _resumo(payload)
-        )
-
-    imagens: list[bytes] = []
-    for item in data:
-        imagens.append(_extrair_imagem(item))
-
-    meta_extra = {"ext": "png", "media": "image"}
-    if payload.get("model"):
-        meta_extra["response_model"] = payload["model"]
-    return imagens, meta_extra
-
-
-def _extrair_imagem(item: dict) -> bytes:
-    """Extrai bytes PNG de um item de 'data' (b64_json ou url)."""
-    if not isinstance(item, dict):
-        raise ProviderError("Item de imagem inesperado na resposta.")
-
-    b64 = item.get("b64_json")
-    if b64:
-        # Alguns provedores devolvem data URLs: data:image/png;base64,....
-        if "," in b64 and b64.strip().startswith("data:"):
-            b64 = b64.split(",", 1)[1]
-        try:
-            return base64.b64decode(b64)
-        except (binascii.Error, ValueError) as exc:
-            raise ProviderError(f"base64 inválido na resposta: {exc}")
-
-    img_url = item.get("url")
-    if img_url:
-        try:
-            r = requests.get(img_url, timeout=TIMEOUT)
-            r.raise_for_status()
-            return r.content
-        except requests.RequestException as exc:
-            raise ProviderError(f"Falha ao descarregar a imagem de {img_url}: {exc}")
-
-    raise ProviderError(
-        "Item de imagem sem 'b64_json' nem 'url':\n" + _resumo(item)
-    )
 
 
 def _resumo(obj, limite: int = 1500) -> str:
@@ -158,7 +39,6 @@ def _resumo(obj, limite: int = 1500) -> str:
 # Chat de texto (modelos de texto/multimodais via /chat/completions)
 # ====================================================================== #
 def _chat_post(url,**kwargs):
-    import time
     for attempt in range(3):
         try:response=requests.post(url,**kwargs)
         except requests.ConnectTimeout:
@@ -393,219 +273,6 @@ def _content_to_text(content) -> str:
 # ====================================================================== #
 # Geração de vídeo (assíncrona: submeter -> poll -> descarregar)
 # ====================================================================== #
-_VIDEO_FIELDS = ("duration", "resolution", "aspect_ratio", "size", "seed")
-_TERMINAL = {"completed", "failed", "cancelled", "expired"}
-
-
-def gerar_video(provider: dict, model: dict, prompt: str, params: dict):
-    """Gera vídeo via OpenRouter. Devolve (lista de bytes MP4, metadados)."""
-    params = params or {}
-    api_key = (provider.get("api_key") or "").strip()
-    if not api_key:
-        raise ProviderError("Este provedor não tem chave de API definida.")
-
-    base_url = (provider.get("base_url") or "https://openrouter.ai/api/v1").rstrip("/")
-    headers = _headers(api_key)
-
-    body = {"model": model.get("id", ""), "prompt": prompt}
-    for campo in _VIDEO_FIELDS:
-        valor = params.get(campo)
-        if valor not in (None, "", 0):
-            body[campo] = valor
-
-    # 1) Submeter
-    try:
-        resp = requests.post(
-            f"{base_url}/videos", json=body, headers=headers, timeout=VIDEO_SUBMIT_TIMEOUT
-        )
-    except requests.RequestException as exc:
-        raise ProviderError(f"Falha ao submeter o vídeo: {exc}")
-    if not resp.ok:
-        raise ProviderError(_http_erro("POST /videos", resp))
-
-    job = _json(resp)
-    job_id = job.get("id")
-    polling_url = job.get("polling_url") or (f"{base_url}/videos/{job_id}" if job_id else None)
-    if polling_url and str(polling_url).startswith("/"):
-        polling_url = base_url + str(polling_url)
-    status = job.get("status", "pending")
-    if not polling_url:
-        raise ProviderError("Resposta de submissão sem 'id'/'polling_url':\n" + _resumo(job))
-    # Só envia a chave para o próprio provedor, nunca para um host arbitrário.
-    poll_headers = headers if urlsplit(polling_url).netloc == urlsplit(base_url).netloc else {}
-
-    # 2) Poll
-    waited = 0
-    while status not in _TERMINAL:
-        time.sleep(VIDEO_POLL_INTERVAL)
-        waited += VIDEO_POLL_INTERVAL
-        if waited > VIDEO_MAX_WAIT:
-            raise ProviderError(
-                f"Tempo esgotado ({VIDEO_MAX_WAIT}s) à espera do vídeo (job {job_id})."
-            )
-        try:
-            pr = requests.get(polling_url, headers=poll_headers, timeout=VIDEO_SUBMIT_TIMEOUT)
-        except requests.RequestException as exc:
-            raise ProviderError(f"Falha ao consultar o estado do vídeo: {exc}")
-        if not pr.ok:
-            raise ProviderError(_http_erro("GET polling_url", pr))
-        job = _json(pr)
-        status = job.get("status", status)
-
-    if status != "completed":
-        raise ProviderError(
-            f"Geração de vídeo terminou com estado '{status}': {job.get('error') or _resumo(job)}"
-        )
-
-    # 3) Descarregar o(s) conteúdo(s)
-    unsigned = job.get("unsigned_urls") or []
-    fallback = not unsigned
-    if not unsigned and job_id:
-        unsigned = [f"{base_url}/videos/{job_id}/content?index=0"]
-    if not unsigned:
-        raise ProviderError("Vídeo concluído mas sem URLs de conteúdo:\n" + _resumo(job))
-
-    videos = []
-    for u in unsigned:
-        try:
-            # As URLs assinadas são públicas; a chave só vai no URL de fallback do provedor.
-            cr = requests.get(u, headers=headers if fallback else {}, timeout=TIMEOUT)
-            cr.raise_for_status()
-            videos.append(cr.content)
-        except requests.RequestException as exc:
-            raise ProviderError(f"Falha ao descarregar o vídeo: {exc}")
-
-    return videos, {"ext": "mp4", "media": "video"}
-
-
-# ====================================================================== #
-# Geração de áudio / fala (TTS) — /audio/speech, bytes crus
-# ====================================================================== #
-def _openai_voice(model_id: str) -> bool:
-    """Só os modelos de voz da OpenAI conhecem as vozes «alloy», «nova», etc."""
-    name = (model_id or "").lower()
-    return name.startswith("openai/") or ("/" not in name and name.startswith(("tts-", "gpt-")))
-
-
-_NOT_VOICES = {"voice", "voices", "model", "input", "error", "message", "code", "type", "param", "mp3", "response_format",
-               "metadata", "raw", "provider_name", "invalid_request_error", "speed", "instructions", "string", "null", "none", "detail", "details"}
-
-
-def _vozes_no_erro(resp, rejected: str = "") -> list:
-    """Nomes de vozes que o provedor cita ao recusar um pedido («… supported voices: 'Kore', 'Puck'»).
-    Serve para tentar outra vez com uma voz que o modelo aceite e para dizer ao utilizador quais existem."""
-    texts = []
-
-    def leaves(value):
-        if isinstance(value, str):
-            if value.lstrip()[:1] in ("{", "["):  # uma mensagem pode trazer outro JSON lá dentro
-                try:
-                    return leaves(json.loads(value))
-                except ValueError:
-                    pass
-            texts.append(value)
-        elif isinstance(value, dict):
-            for item in value.values():
-                leaves(item)
-        elif isinstance(value, list):
-            for item in value:
-                leaves(item)
-    try:
-        leaves(resp.json())
-    except ValueError:
-        leaves(resp.text or "")
-    listed, quoted = [], []
-    for text in texts:
-        quoted += re.findall(r"[\"'`“”‘’]([A-Za-z][A-Za-z0-9_\-]{1,39})[\"'`“”‘’]", text)
-        # «Supported voices: a, b» / «must be one of [a, b]»: a lista vai até ao fim da frase
-        for match in re.finditer(r"(?i)\b(?:supported|valid|available|allowed|one of|must be)\b[^:\n\[.]{0,60}[:\[]\s*([^\n\]]+)", text):
-            listed += [item.strip(" \"'`.[]()“”‘’") for item in re.split(r"[,;|]|\bor\b|\band\b", match.group(1))]
-    found = []
-    for name in listed or quoted:  # uma lista explícita vale mais do que palavras soltas entre aspas
-        if (re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{1,39}", name or "") and name.lower() not in _NOT_VOICES
-                and name.lower() != (rejected or "").lower() and name not in found):
-            found.append(name)
-    return found[:40]
-
-
-def _vozes_do_catalogo(base_url: str, model_id: str) -> list:
-    """As vozes que o catálogo público do OpenRouter indica para o modelo (sem chave e sem custo). Lista vazia se
-    não for o OpenRouter ou não responder. Rede de reserva para modelos guardados antes de a app conhecer as vozes."""
-    if not (urlsplit(base_url).hostname or "").endswith("openrouter.ai"):
-        return []
-    try:
-        resp = requests.get(f"{base_url}/models", params={"output_modalities": "speech"}, timeout=20)
-        entries = resp.json().get("data") or [] if resp.ok else []
-    except (requests.RequestException, ValueError, AttributeError):
-        return []
-    for entry in entries:
-        if isinstance(entry, dict) and entry.get("id") == model_id:
-            return [v for v in (entry.get("supported_voices") or []) if isinstance(v, str) and v.strip()]
-    return []
-
-
-def gerar_audio(provider: dict, model: dict, text: str, params: dict):
-    """Gera fala a partir de texto. Devolve (lista de bytes MP3, metadados).
-
-    Cada modelo de voz tem as suas vozes. Sem voz escolhida pelo utilizador usa-se a primeira que o catálogo indica
-    para o modelo (``voices``); sem lista, só aos modelos da OpenAI se manda «alloy» e aos outros nenhuma. Se o
-    provedor recusar por causa da voz, tenta-se outra vez sem voz ou com a primeira que ele indicar no erro ou que
-    o catálogo público indicar (pedidos recusados não se pagam).
-    """
-    params = params or {}
-    api_key = (provider.get("api_key") or "").strip()
-    if not api_key:
-        raise ProviderError("Este provedor não tem chave de API definida.")
-
-    base_url = (provider.get("base_url") or "https://openrouter.ai/api/v1").rstrip("/")
-    chosen = (params.get("voice") or "").strip()
-    known = [v for v in (model.get("voices") or []) if isinstance(v, str) and v.strip()]
-    voice = chosen or (known[0] if known else "alloy" if _openai_voice(model.get("id", "")) else "")
-
-    def post(name):
-        body = {"model": model.get("id", ""), "input": text, "response_format": "mp3"}
-        if name:
-            body["voice"] = name
-        if params.get("instructions"):
-            body["instructions"] = params["instructions"]
-        if params.get("speed"):
-            body["speed"] = params["speed"]
-        try:
-            return requests.post(f"{base_url}/audio/speech", json=body, headers=_headers(api_key), timeout=AUDIO_TIMEOUT)
-        except requests.RequestException as exc:
-            raise ProviderError(f"Falha ao gerar áudio: {exc}")
-
-    resp = post(voice)
-    used = voice
-    if resp.status_code in (400, 404, 422) and "voice" in (resp.text or "").lower():
-        first = resp
-        options = _vozes_no_erro(first, voice) or [v for v in known if v.lower() != voice.lower()] \
-            or [v for v in _vozes_do_catalogo(base_url, model.get("id", "")) if v.lower() != voice.lower()]
-        if chosen:  # a voz foi escolhida pelo utilizador: não se troca às escondidas
-            raise ProviderError("Este modelo não aceita a voz «%s».%s Muda-a em Configurações → modelo → «Voz (áudio)», ou deixa o campo vazio.\n\n%s" % (
-                chosen, " Vozes que ele indica: %s." % ", ".join(options) if options else "", _http_erro("POST /audio/speech", first)))
-        for candidate in ([""] if voice else []) + options[:1]:
-            if candidate == used:
-                continue
-            resp, used = post(candidate), candidate
-            if resp.ok:
-                break
-            options = options or _vozes_no_erro(resp, voice)
-        else:
-            if not resp.ok and options and used != options[0]:
-                resp, used = post(options[0]), options[0]
-        if not resp.ok:
-            raise ProviderError("Este modelo de áudio precisa de uma voz que a app não conhece.%s Escreve o nome de uma em Configurações → modelo → «Voz (áudio)».\n\n%s" % (
-                " Vozes que ele indica: %s." % ", ".join(options) if options else "", _http_erro("POST /audio/speech", first)))
-    if not resp.ok:
-        raise ProviderError(_http_erro("POST /audio/speech", resp))
-
-    data = resp.content
-    if not data:
-        raise ProviderError("A resposta de áudio veio vazia.")
-    return [data], {"ext": "mp3", "media": "audio", "voice": used}
-
-
 def _http_erro(contexto: str, resp) -> str:
     corpo = resp.text or "(sem corpo)"
     if len(corpo) > 2000:

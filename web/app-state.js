@@ -2,8 +2,8 @@
 // Estado global da interface, atalhos do DOM e ponte com o Python (call).
 // Script clássico: partilha o âmbito global com os outros ficheiros app-*.js (ver index.html).
 
-const TYPES = ["chat", "image", "video", "audio"];
-const TYPE_LABEL = { chat: "Chat", image: "Imagem", video: "Vídeo", audio: "Áudio" };
+const TYPES = ["chat"];
+const TYPE_LABEL = { chat: "Chat" };
 
 const state = {
   providers: [],
@@ -14,7 +14,7 @@ const state = {
   kinds: [],
   kindCaps: {},
   kindDetails: {},
-  selections: { chat: {}, image: {}, video: {}, audio: {}, help: {} },
+  selections: { chat: {}, help: {} },
   preferences: {},
   outputDir: "",
   configPath: "",

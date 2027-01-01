@@ -2,7 +2,7 @@
 
 # MeisterCode
 
-Aplicação de secretária para Windows que junta, numa só janela, **conversa com modelos de IA**, **geração de imagem, vídeo e áudio** e um **agente de programação** que lê, escreve e corre código nas tuas pastas. Funciona com provedores online (OpenRouter e outros) ou com modelos teus, a correr em casa.
+Aplicação de secretária para Windows que junta, numa só janela, **conversa com modelos de IA** e um **agente de programação** que lê, escreve e corre código nas tuas pastas. Funciona com provedores online (OpenRouter e outros) ou com modelos teus, a correr em casa.
 
 A interface e a documentação estão em português de Portugal.
 
@@ -12,8 +12,8 @@ A interface e a documentação estão em português de Portugal.
 
 ## O que faz
 
-- **Um modelo para cada coisa, escolhido por ti.** Cinco seletores nas Configurações («Modelos ativos»): 💬 Conversa, 💻 Código, 🖼️ Imagem, 🎬 Vídeo e 🔊 Áudio (com a voz). A app nunca escolhe nem troca um modelo por iniciativa própria.
-- **Pedidos em linguagem normal.** O modelo da conversa interpreta o que escreves e chama o modelo certo: «faz uma imagem de…», «lê isto em voz alta», «usa o teu modelo de código e faz uma app para…». Também há comandos diretos: `/imagem`, `/video`, `/audio`.
+- **Um modelo para cada coisa, escolhido por ti.** Seletores nas Configurações («Modelos ativos»): 💬 Conversa, 💻 Código e 🆘 Ajuda. A app nunca escolhe nem troca um modelo por iniciativa própria.
+- **Pedidos em linguagem normal.** O modelo da conversa interpreta o que escreves e passa o trabalho ao modelo certo: «usa o teu modelo de código e faz uma app para…». A app não gera imagem, vídeo nem áudio (saiu na 0.7.97).
 - **Agente de programação.** Lê e edita ficheiros, corre comandos, usa servidores de linguagem (diagnósticos, definições, referências), valida o projeto com os testes que ele declara e guarda pontos de restauro para poderes desfazer alterações.
 - **Projetos com memória.** Cada projeto é uma pasta do teu disco. O agente lê as regras em `AGENTS.md` e mantém sozinho um `progresso.md` com o estado do trabalho, para retomar numa conversa nova sem recomeçar.
 - **Pedidos longos sem rebentar a janela de contexto.** A app encurta os resultados antigos quando o pedido se aproxima do limite do modelo e, se parar por um limite, diz porquê e oferece «Continuar».
@@ -36,11 +36,11 @@ O instalador não está assinado, por isso o Windows pode mostrar o aviso do Sma
 
 ## Primeiros passos
 
-1. **Configurações → Provedores:** acrescenta um provedor e a tua chave de API. O mais simples é o [OpenRouter](https://openrouter.ai), que dá acesso a modelos de conversa, imagem, vídeo e áudio com uma só chave. A lista de modelos é sincronizada do catálogo do provedor.
+1. **Configurações → Provedores:** acrescenta um provedor e a tua chave de API. O mais simples é o [OpenRouter](https://openrouter.ai), que dá acesso a muitos modelos de conversa com uma só chave. A lista de modelos é sincronizada do catálogo do provedor.
 2. **Escolhe os modelos** em ⚙️ Configurações → «Modelos ativos». O da Conversa é o único obrigatório; os outros escolhem-se quando precisares deles.
 3. **Escreve.** Para trabalhar em código, cria um projeto apontado à pasta e liga o agente nas Configurações.
 
-Provedores suportados: OpenRouter, OpenAI, Anthropic, Google, Together, Fireworks, DeepInfra, Replicate, fal, Kie, CometAPI, APIMart, e qualquer servidor compatível com a API da OpenAI (incluindo LM Studio e Ollama).
+Provedores suportados: OpenRouter, OpenAI, Anthropic, Google, Together, Fireworks, DeepInfra, CometAPI, APIMart, e qualquer servidor compatível com a API da OpenAI (incluindo LM Studio e Ollama).
 
 A chave de API fica só no teu PC, do lado do Python. Nunca é enviada para a interface, para os registos nem para qualquer servidor que não seja o do próprio provedor.
 
@@ -83,7 +83,7 @@ Para gerar o executável e o instalador: `python installer/build_release.py` (pr
 |---|---|
 | `app.py`, `api*.py` | Janela (pywebview) e a ponte entre a interface e o Python |
 | `web/` | Interface em HTML, CSS e JavaScript, sem servidor HTTP |
-| `providers/` | Adaptadores de cada provedor (conversa, imagem, vídeo, áudio) |
+| `providers/` | Adaptadores de cada provedor (conversa) |
 | `tool_installer.py`, `tools_manifest.json` | Lista e instalador das ferramentas |
 | `rig.py` | Ligação a modelos locais |
 | `voice_input.py`, `voice_output.py` | Voz (Whisper e Piper) |

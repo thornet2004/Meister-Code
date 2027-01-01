@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import api
+import api_helpers
 import config
 from providers import catalog, multi
 
@@ -20,8 +21,9 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(vision['types'], ['chat'])
         self.assertNotIn('image', vision['categories'])
         image = entry('image', ['text', 'image'], endpoints=['/api/v1/chat/completions', '/api/v1/images'])
-        self.assertEqual(image['types'], ['chat', 'image'])
-        self.assertEqual(entry('tts', ['speech'], endpoints=['/api/v1/audio/speech'])['types'], ['audio'])
+        # a geração de imagem, vídeo e áudio saiu na 0.7.97: só a conversa vira modelo utilizável; a categoria fica para procurar
+        self.assertEqual((image['types'], image['categories']), (['chat'], ['chat', 'image']))
+        self.assertEqual(entry('tts', ['speech'], endpoints=['/api/v1/audio/speech'])['types'], [])
         self.assertEqual(entry('embed', ['embeddings'])['types'], [])
         self.assertEqual(entry('transcribe', ['transcription'])['categories'], ['transcription'])
 
@@ -33,11 +35,12 @@ class CatalogTests(unittest.TestCase):
     def test_merge_keeps_user_names_defaults_and_multimodal_entries(self):
         provider = dict(models=[dict(id='coder', name='Meu nome', type='chat', defaults={'context_window': 0, 'temperature': .2})])
         model = entry('coder', ['text', 'image'], endpoints=['/api/v1/chat/completions', '/api/v1/images'])
-        self.assertEqual(catalog.merge(provider, [model]), 1)
+        other = entry('outro', ['text'], endpoints=['/api/v1/chat/completions'])
+        self.assertEqual(catalog.merge(provider, [model, other]), 1, 'o modelo que também gera imagem já não entra uma segunda vez como modelo de imagem')
         self.assertEqual(provider['models'][0]['defaults'], {'context_window': 0, 'temperature': .2})
         self.assertEqual(provider['models'][0]['name'], 'Meu nome')
-        self.assertEqual(catalog.merge(provider, [model]), 0)
-        self.assertEqual(len(provider['models']), 2)
+        self.assertEqual(catalog.merge(provider, [model, other]), 0)
+        self.assertEqual([(m['id'], m['type']) for m in provider['models']], [('coder', 'chat'), ('outro', 'chat')])
         catalog.merge(provider, [])
         self.assertFalse(provider['models'][1]['catalog_available'])
 
@@ -48,11 +51,11 @@ class CatalogTests(unittest.TestCase):
             multi.models(dict(kind='openrouter', api_key='secret'))
         self.assertEqual(request.call_args.args[2], '/models?output_modalities=all')
 
-    def test_same_model_id_resolves_separately_for_chat_and_image(self):
-        provider = dict(id='p', models=[dict(id='multi', type='image'), dict(id='multi', type='chat')])
+    def test_an_old_image_entry_with_the_same_id_does_not_hide_the_chat_model(self):
+        provider = dict(id='p', name='P', kind='openrouter', models=[dict(id='multi', type='image'), dict(id='multi', type='chat')])
         cfg = dict(providers=[provider], chat=dict(provider_id='p', model_id='multi'), image=dict(provider_id='p', model_id='multi'))
-        self.assertEqual(api._resolve_model(cfg, 'chat')[1]['type'], 'chat')
-        self.assertEqual(api._resolve_model(cfg, 'image')[1]['type'], 'image')
+        self.assertEqual(api_helpers._resolve_model(cfg, 'chat')[1]['type'], 'chat')
+        self.assertEqual([m['type'] for m in api_helpers._sanitize_provider(provider)['models']], ['chat'], 'o de imagem que ficou de uma versão antiga não se mostra')
 
     def test_sync_preserves_selections_caches_and_keeps_config_on_error(self):
         with tempfile.TemporaryDirectory() as tmp:

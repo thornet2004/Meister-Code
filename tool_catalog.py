@@ -91,15 +91,6 @@ KNOWLEDGE_TOOLS = {
         ["procurar"]),
 }
 MODEL3D_TOOLS = {
-    "gerar_modelo_3d": tool("gerar_modelo_3d",
-        "Gera na RIG um modelo 3D pronto a imprimir (ficheiro STL na pasta do projecto) a partir de uma descrição OU de uma imagem. Serve para formas livres: "
-        "figuras, animais, miniaturas, decoração. NÃO serve para peças com medidas certas (caixas, suportes, encaixes, roscas): para essas usa "
-        "peca_openscad. Demora 2 a 5 minutos e espera pelo resultado; pede uma peça de cada vez. Devolve o ficheiro, as medidas e os "
-        "avisos (diz ao utilizador se a peça ficou oca) e mostra uma pré-visualização na conversa.",
-        {"descricao": {"type": "string", "description": "O objeto, sozinho e inteiro, com a pose e o estilo (sem cenário). Em inglês sai melhor. Dispensa-se se deres uma imagem."},
-         "imagem": {"type": "string", "description": "Caminho de uma imagem PNG, JPEG ou WebP com o objeto inteiro à vista, em vez da descrição. O fundo é tirado sozinho."},
-         "altura_mm": {"type": "number", "description": "Altura da peça impressa, de 5 a 500 mm (por omissão 100)."},
-         "nome": {"type": "string", "description": "Nome do ficheiro, sem extensão."}}),
     "peca_openscad": tool("peca_openscad",
         "Peças com MEDIDAS CERTAS para impressão 3D (suportes, caixas, tampas, encaixes, adaptadores): compila na RIG um ficheiro .scad do projecto, mede a peça e "
         "deixa o STL ao lado. Não precisas do OpenSCAD neste PC nem de instalar nada. Escreve primeiro o .scad com as ferramentas de ficheiros (medidas em variáveis no "
@@ -211,8 +202,8 @@ _SLIM_GROUPS = [
      {'rig_executar', 'rig_temp_listar', 'rig_temp_limpar'}),
     ('bases de dados SQLite', r'sqlite|base de dados|bases de dados|\.db\b|\bsql\b|tabela', {'sqlite_schema', 'sqlite_consultar', 'sqlite_executar'}),
     ('Excel', r'excel|\.xlsx?\b|\.xlsm\b|folha de c[aá]lculo', {'excel_analisar'}),
-    ('imagem, vídeo e áudio', r'imagem|imagens|foto|desenh|v[ií]deo|[aá]udio|\bvoz\b|logotipo|[ií]cone|ilustra', {'gerar_imagem', 'gerar_video', 'gerar_audio'}),
-    ('modelos 3D para imprimir', r'\b3d\b|\bstl\b|imprim|impress[aãoõ]|impressora|miniatura|estatueta|escultura|figura|bonec|openscad|\bscad\b|\d ?mm\b|parafus|encaix|adaptador', {'gerar_modelo_3d', 'peca_openscad'}),
+
+    ('modelos 3D para imprimir', r'\b3d\b|\bstl\b|imprim|impress[aãoõ]|impressora|openscad|\bscad\b|\d ?mm\b|parafus|encaix|adaptador', {'peca_openscad'}),
     ('memória e base de conhecimento', r'mem[oó]ria|lembra|esquece|conhecimento|\bnotas?\b|memoriza',
      {'memoria_guardar', 'memoria_relacionar', 'memoria_consultar', 'memoria_esquecer', 'conhecimento_guardar', 'conhecimento_procurar', 'conhecimento_ler', 'conhecimento_apagar'}),
     ('biblioteca de projectos', r'biblioteca|refer[eê]ncia|exemplo|estilo|como fiz|j[aá] fiz|outros? projec?tos?|meus projec?tos|parecido|semelhante|igual ao|conversas? (antiga|anterior|passada)|codex|claude|como resolv',
@@ -266,45 +257,7 @@ def slim_tools(tools, text='', used=()):
     return [t for t in tools or [] if t['function']['name'] not in drop], hidden
 
 
-# Ferramentas de média e ferramentas base do modo agente (vieram de api.py).
-_TOOLS = {
-    "image": {
-        "type": "function",
-        "function": {
-            "name": "gerar_imagem",
-            "description": "Gera uma imagem a partir de uma descrição (prompt).",
-            "parameters": {
-                "type": "object",
-                "properties": {"prompt": {"type": "string", "description": "Descrição da imagem."}},
-                "required": ["prompt"],
-            },
-        },
-    },
-    "video": {
-        "type": "function",
-        "function": {
-            "name": "gerar_video",
-            "description": "Gera um vídeo curto a partir de uma descrição (prompt).",
-            "parameters": {
-                "type": "object",
-                "properties": {"prompt": {"type": "string", "description": "Descrição do vídeo."}},
-                "required": ["prompt"],
-            },
-        },
-    },
-    "audio": {
-        "type": "function",
-        "function": {
-            "name": "gerar_audio",
-            "description": "Converte texto em fala (voz). Usa o texto exato a ser dito.",
-            "parameters": {
-                "type": "object",
-                "properties": {"texto": {"type": "string", "description": "O texto a ser falado."}},
-                "required": ["texto"],
-            },
-        },
-    },
-}
+# Ferramentas base do modo agente (vieram de api.py). A geração de imagem, vídeo e áudio saiu na 0.7.97.
 # Passagem do pedido ao modelo de «💻 Código» (só é oferecida quando há um escolhido e é diferente do da conversa).
 CODE_HANDOFF = "usar_modelo_codigo"
 
@@ -312,15 +265,9 @@ CODE_HANDOFF = "usar_modelo_codigo"
 def code_handoff_tool(model_name: str) -> dict:
     return tool(CODE_HANDOFF, "Passa este pedido ao modelo de código escolhido pelo utilizador («" + model_name + "»), que continua o trabalho "
                 "com as mesmas ferramentas e responde no teu lugar. Usa-a quando o utilizador pedir para usar o modelo de código ou quando o pedido "
-                "for programar: criar ou alterar aplicações, scripts ou ficheiros de código. Não a uses para conversar, explicar ou gerar imagem, vídeo e áudio.",
+                "for programar: criar ou alterar aplicações, scripts ou ficheiros de código. Não a uses para conversar nem explicar.",
                 {"tarefa": {"type": "string", "description": "O que o modelo de código deve fazer, com todos os pormenores do pedido."}}, ["tarefa"])
 
-
-_TOOL_NAME_TO_CAP = {
-    "gerar_imagem": "image",
-    "gerar_video": "video",
-    "gerar_audio": "audio",
-}
 
 _AGENT_TOOLS = {
     "listar_pasta": {

@@ -5,7 +5,7 @@ Funções sem estado, extraídas de ``api.py``:
   - construção das mensagens enviadas ao modelo (janela de histórico, resumo
     das mensagens antigas, imagens recentes, resumo dos passos de ferramentas);
   - estimativa de tokens e textos de apoio à compactação;
-  - comandos ``/compact`` e ``/imagem``/``/video``/``/audio``.
+  - comando ``/compact``.
 
 ``api.py`` reimporta estes nomes, por isso continuam acessíveis como
 ``api._build_model_messages`` etc.
@@ -821,19 +821,3 @@ def _media_list(m: dict) -> list[dict]:
     if isinstance(m.get("media"), list):
         return m["media"]
     return [{"path": p, "type": "image"} for p in m.get("images", [])]
-
-
-def _media_command(text: str):
-    """'/imagem|/video|/audio <conteúdo>' -> (capability, conteúdo); senão None."""
-    s = (text or "").strip()
-    mapping = [
-        (("/imagem", "/img", "/image"), "image"),
-        (("/video", "/vid", "/filme"), "video"),
-        (("/audio", "/fala", "/voz", "/tts"), "audio"),
-    ]
-    low = s.lower()
-    for prefixes, cap in mapping:
-        for prefix in prefixes:
-            if low.startswith(prefix):
-                return cap, s[len(prefix):].strip(" :")
-    return None
