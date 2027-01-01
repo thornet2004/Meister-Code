@@ -106,6 +106,11 @@ def speakable(text: str) -> str:
     text = _TABLE_RULE.sub(' ', text)
     text = re.sub(r'[`*_~]+', '', text)
     text = re.sub(r'[#>|]+', ' ', text)
+    # 0.7.101: o que uma resposta com lista e unidades dava a ouvir — «catorze cê» por 14 °C e os pontos da lista todos de seguida
+    text = re.sub(r'\s*°\s*[Cc]\b', ' graus', text)
+    text = re.sub(r'\s*°', ' graus', text)
+    text = re.sub(r'(?i)\s*km/h\b', ' quilómetros por hora', text)
+    text = re.sub(r'(?m)^[ \t]*(?:[-•–]|\d+[.)])[ \t]+(.*?)[ \t]*$', lambda m: m.group(1) + ('' if m.group(1)[-1:] in '.,;:!?' else '.'), text)
     text = ''.join(char for char in text if unicodedata.category(char) not in ('So', 'Sk', 'Cs', 'Co', 'Cn', 'Cf', 'Mn') or char in '̧̃́̀̂')
     return ' '.join(unicodedata.normalize('NFC', text).split())
 

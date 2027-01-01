@@ -123,6 +123,10 @@ class VoiceOutputTests(Base):
         said = voice_output.speakable('## Título\n**Olá**, vê [o guia](https://exemplo.pt/guia) ou https://exemplo.pt 😀.\n```python\nprint(1)\n```\n| a | b |\n|---|---|\nFim: `x` é ação.')
         self.assertEqual(said, 'Título Olá, vê o guia ou . a b Fim: x é ação.')
         self.assertEqual(voice_output.speakable('```\nsó código\n```'), '')
+        # 0.7.101: listas com pausa entre os pontos e unidades ditas por extenso
+        self.assertEqual(voice_output.speakable('**Porto, hoje:**\n\n- 🌧️ **Chuva fraca**, entre 9 e 14 °C\n- Vento: **25 km/h**\n1. Leva casaco.\n2) E guarda-chuva'),
+                         'Porto, hoje: Chuva fraca, entre 9 e 14 graus. Vento: 25 quilómetros por hora. Leva casaco. E guarda-chuva.')
+        self.assertEqual(voice_output.speakable('Um ângulo de 90° e menos-um - dois'), 'Um ângulo de 90 graus e menos-um - dois')
         self.assertEqual(voice_output.speakable(None), '')
 
     def test_speaks_locally_with_one_open_process_and_leaves_nothing_on_disk(self):
