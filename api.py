@@ -60,7 +60,7 @@ from terminal_interactive import InteractiveShell
 from mcp_bridge import MCPManager
 from mcp_oauth import OAuthJobs
 import work_proof
-from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, RIG_TOOLS, _AGENT_TOOLS
+from tool_catalog import BROWSER_TOOLS, LOCAL_TOOLS, CODING_TOOLS, AGENT_TOOLS, MODEL3D_TOOLS, REPORT_TOOLS, RIG_TOOLS, _AGENT_TOOLS
 from agent_runtime import PROFILES,READ_TOOLS,AgentTasks
 import project_validation
 import system_diagnostics
@@ -212,6 +212,7 @@ class Api(SystemApi, McpApi, WorkspaceApi, ProvidersApi, OperationsApi, ContextA
             tools += list(BROWSER_TOOLS.values())
         if agent_ctx.get('on') and rig_on:tools += list(RIG_TOOLS.values())
         if agent_ctx.get('on') and work_reports.target(cfg):tools += list(MODEL3D_TOOLS.values())  # qualquer chave do porteiro, não só a do dono
+        if agent_ctx.get('on') and agent_ctx.get('share_reports', True) and not agent_ctx.get('subagent') and work_reports.target(cfg):tools += list(REPORT_TOOLS.values())
         if agent_ctx.get('on') and knowledge.available(cfg,connect):tools += [knowledge.definition(cfg)]
         if agent_ctx.get('on'):tools += [t for n,t in CODING_TOOLS.items() if n!=work_proof.TOOL or (agent_ctx.get('prove',True) and not agent_ctx.get('voice'))]
         if agent_ctx.get('on'):tools += list(AGENT_TOOLS.values())

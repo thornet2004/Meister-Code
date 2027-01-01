@@ -87,8 +87,9 @@ def _ask(where, method, path, payload, pause):
         return None
 
 
-def remembered(where, text) -> str:
-    """O bloco a juntar ao pedido com os relatórios parecidos. À rig vão só as palavras soltas do pedido, já limpas."""
+def remembered(where, text, only=()) -> str:
+    """O bloco a juntar ao pedido com os relatórios parecidos. À rig vão só as palavras soltas do pedido, já limpas.
+    `only`: só as fichas confirmadas por estes (por voz seguem só as de uma pessoa, que são poucas e certas)."""
     import lessons
     words = sorted(lessons._words(clean(text)[:4000]))[:60]
     if len(words) < 2:
@@ -96,7 +97,7 @@ def remembered(where, text) -> str:
     rows = (_post(where, "/v1/relatorios/procurar", dict(palavras=words)) or {}).get("relatorios")
     lines = []
     for row in rows[:3] if isinstance(rows, list) else []:
-        if not isinstance(row, dict) or row.get("resultado") not in ("sucesso", "falha"):
+        if not isinstance(row, dict) or row.get("resultado") not in ("sucesso", "falha") or (only and row.get("confirmado") not in only):
             continue
         task, problem, solution = (" ".join(str(row.get(k) or "").split())[:limit] for k, limit in FIELDS.items())
         source = {"pessoa": "corrigido por uma pessoa", "testes": "confirmado por testes", "publicado": "de uma solução publicada"}.get(row.get("confirmado"), "segundo o modelo")
@@ -148,6 +149,26 @@ def compose(reply, state, validated, follows, model_id):
         return None
     confirmed = "pessoa" if follows and data.get("pessoa_corrigiu") is True else "testes" if good and validated else "modelo"
     return dict(report, resultado="sucesso" if good else "falha", confirmado=confirmed, modelo=str(model_id or "")[:80])
+
+
+def record(where, task, failure, fix, model_id) -> dict:
+    """Ficha «falhou por isto, corrige-se assim», escrita a pedido da pessoa (ferramenta `falha_registar`, 0.7.100). Vai já, não em
+    segundo plano: o modelo tem de poder dizer se ficou guardada. Como é a pessoa que a manda registar, entra como confirmada por
+    uma pessoa, que é o que mais pesa na procura. Levanta ValueError com a razão quando não fica guardada."""
+    report = {key: " ".join(clean(value).split())[:FIELDS[key]] for key, value in (("tarefa", task), ("problema", failure), ("solucao", fix))}
+    short = [name for name, key in (("tarefa", "tarefa"), ("falha", "problema"), ("correcao", "solucao")) if len(report[key]) < 8]
+    if short:
+        raise ValueError("Falta dizer, com pelo menos uma frase: " + ", ".join(short) + ".")
+    if not where:
+        raise ValueError("A base de aprendizagem está na rig e esta conversa não a alcança: a rig não está configurada, a partilha de relatórios está "
+                         "desligada, ou a conversa está a usar um modelo que não é da rig.")
+    report.update(resultado="sucesso", confirmado="pessoa", modelo=str(model_id or "")[:80])
+    answer = _post(where, "/v1/relatorios", report)
+    if not (answer or {}).get("ok"):
+        raise ValueError("A rig não guardou a ficha (não respondeu, ou recusou-a). Não ficou registada; diz isso ao utilizador.")
+    _note(_sent_path(), report)
+    return dict(ok=True, registado=dict(tarefa=report["tarefa"], falha=report["problema"], correcao=report["solucao"]),
+                nota="Já havia uma ficha quase igual: ficou reforçada." if answer.get("somado") else "Ficha nova na base de aprendizagem da rig.")
 
 
 def _sent_path() -> Path:

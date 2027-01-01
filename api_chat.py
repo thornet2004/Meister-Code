@@ -412,7 +412,12 @@ class ChatApi:
                 import lessons
                 agent_ctx['_lessons'] = lessons.prompt(user_text)
             shared = work_reports.target(cfg, provider) if not voice and agent_ctx.get('on') and agent_ctx.get('share_reports', True) else None
+            # falha_registar (0.7.100): também por voz; só quando é o modelo da rig a responder, como as outras fichas
+            agent_ctx['_report_target'] = work_reports.target(cfg, provider) if agent_ctx.get('on') and agent_ctx.get('share_reports', True) else None
+            agent_ctx['_model_id'] = (model or {}).get('id')
             reports = work_reports.remembered(shared, user_text) if shared else ''   # o que outros trabalhos na rig já ensinaram (0.7.67)
+            if voice and agent_ctx.get('_report_target'):   # 0.7.100: por voz, só o que uma pessoa mandou registar ou corrigiu
+                reports = work_reports.remembered(agent_ctx['_report_target'], user_text, only=('pessoa',))
             if reports:agent_ctx['_lessons'] = '\n\n'.join(filter(None, (agent_ctx.get('_lessons'), reports)))
             model_messages = _build_model_messages(conv, agent_ctx, tools)
             # um modelo só de texto recusa o pedido inteiro se a conversa levar imagens (por exemplo as geradas antes)
@@ -1325,6 +1330,14 @@ class ChatApi:
             except Exception as exc:return json.dumps({'error':str(exc)},ensure_ascii=False)
         if name in ('browser_ver','ver_imagem','ver_janela') and str((tc.get('arguments') or {}).get('pergunta') or '').strip():
             agent_ctx['_look_question']=str(tc['arguments']['pergunta']).strip()[:400]
+        if name=='falha_registar':
+            args=tc.get('arguments') or {}
+            try:
+                result=work_reports.record(agent_ctx.get('_report_target'),args.get('tarefa'),args.get('falha'),args.get('correcao'),agent_ctx.get('_model_id'))
+                steps.append(dict(kind='memory',title='falha e correção registadas na rig',body=('%s — FALHA: %s — CORREÇÃO: %s' % tuple(result['registado'].values()))[:900],ok=True))
+                return json.dumps(result,ensure_ascii=False)
+            except ValueError as exc:
+                steps.append(dict(kind='memory',title='falha_registar',body=str(exc),ok=False));return 'Erro em falha_registar: %s' % exc
         if name=='licao_guardar':
             import lessons
             try:

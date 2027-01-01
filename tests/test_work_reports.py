@@ -141,6 +141,67 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(gate.received, [])
         self.assertFalse([1 for kind, _text in seen if kind == "ficha"])
 
+    # ---- 0.7.100: falha_registar — o modelo escreve uma falha e a correção na base da rig, a pedido da pessoa
+    def record_turn(self, gate, seen, arguments, voice=False):
+        """Um pedido inteiro em que o modelo chama falha_registar e depois responde."""
+        calls = dict(n=0)
+
+        def adapter(provider, model, messages, tools, params):
+            seen.append((sorted(t["function"]["name"] for t in tools or []), json.dumps(messages, ensure_ascii=False, default=str)))
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raw = dict(role="assistant", content=None, tool_calls=[dict(id="c1", type="function", function=dict(name="falha_registar", arguments=json.dumps(arguments)))])
+                return dict(content="", tool_calls=[dict(id="c1", name="falha_registar", arguments=arguments)], raw_message=raw)
+            return dict(content="Ficou registado.", tool_calls=[])
+        provider = dict(id="r", name="rig", kind="openai", rig=True, enabled=True, gateway=True, api_key="k", base_url=gate.address,
+                        models=[dict(id="m", name="m", type="chat", defaults={})])
+        with patch("config.config_dir", return_value=Path(self.tmp.name)):
+            bench.run_task("ensaio", dict(prompt="Regista esta falha e a correção na base de aprendizagem", files={"a.txt": "a"}, check=lambda folder: (True, "")),
+                           provider, provider["models"][0], 2, False, adapter, share=True)
+
+    def test_the_model_can_record_a_failure_and_its_fix_when_asked(self):
+        gate, seen = self.gate(), []
+        self.record_turn(gate, seen, dict(tarefa="Dizer o tempo (meteorologia) de uma cidade", falha="Respondeu que não tinha acesso à internet sem pesquisar",
+                                          correcao="1) Chamar pesquisar_web com a cidade e a data. 2) Responder com os dados. Contacto: ana@exemplo.pt"))
+        self.assertIn("falha_registar", seen[0][0], "a ferramenta é oferecida quando a rig guarda relatórios")
+        card = gate.sent()[0]
+        self.assertEqual((card["tarefa"], card["resultado"], card["confirmado"], card["modelo"]), ("Dizer o tempo (meteorologia) de uma cidade", "sucesso", "pessoa", "m"))
+        self.assertIn("não tinha acesso", card["problema"])
+        self.assertIn("pesquisar_web", card["solucao"])
+        self.assertNotIn("ana@exemplo.pt", json.dumps(card), "os dados pessoais são limpos como nas outras fichas")
+        self.assertIn("Ficha nova na base de aprendizagem", seen[1][1], "o modelo fica a saber que ficou guardada")
+        self.assertEqual(len(gate.sent()), 1)
+
+    def test_what_is_not_recorded_is_said_not_hidden(self):
+        with self.assertRaises(ValueError) as short:
+            work_reports.record(("http://127.0.0.1:9", "k"), "Dizer o tempo de uma cidade", "curta", "", "m")
+        self.assertIn("falha, correcao", str(short.exception))
+        with self.assertRaises(ValueError) as nowhere:
+            work_reports.record(None, "Dizer o tempo de uma cidade", "Respondeu sem pesquisar", "Pesquisar primeiro e só depois responder", "m")
+        self.assertIn("não a alcança", str(nowhere.exception))
+        refusing = self.gate(status=422)
+        with patch("config.config_dir", return_value=Path(self.tmp.name)), self.assertRaises(ValueError) as refused:
+            work_reports.record((refusing.address, "k"), "Dizer o tempo de uma cidade", "Respondeu sem pesquisar", "Pesquisar primeiro e só depois responder", "m")
+        self.assertIn("Não ficou registada", str(refused.exception))
+        with patch("config.config_dir", return_value=Path(self.tmp.name)):
+            self.assertEqual(work_reports.sent(), [], "o que a rig não guardou não aparece como enviado")
+
+    def test_by_voice_only_what_a_person_confirmed_comes_back(self):
+        gate = self.gate(rows=[dict(CARD, confirmado="modelo"), dict(CARD, tarefa="Dizer o tempo de uma cidade", confirmado="pessoa", solucao="pesquisar primeiro na internet")])
+        where = (gate.address, "k")
+        everything = work_reports.remembered(where, "compilar firmware esp32 tempo cidade")
+        only = work_reports.remembered(where, "compilar firmware esp32 tempo cidade", only=("pessoa",))
+        self.assertIn("board = esp32dev", everything)
+        self.assertNotIn("board = esp32dev", only)
+        self.assertIn("pesquisar primeiro na internet", only)
+        self.assertEqual(work_reports.remembered((self.gate(rows=[dict(CARD, confirmado="modelo")]).address, "k"), "compilar firmware esp32", only=("pessoa",)), "")
+
+    def test_the_tool_is_never_suspended_and_not_for_subagents(self):
+        import execution_limits
+        from tool_catalog import REPORT_TOOLS
+        self.assertIn("falha_registar", execution_limits.NEVER_SUSPENDED)
+        self.assertEqual(REPORT_TOOLS["falha_registar"]["function"]["parameters"]["required"], ["tarefa", "falha", "correcao"])
+
 
 if __name__ == "__main__":
     unittest.main()

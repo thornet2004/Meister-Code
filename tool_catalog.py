@@ -193,6 +193,19 @@ AGENT_TOOLS = {item['function']['name']:item for item in [
 # 32 768): as instruções gastavam ~5 400 tokens e as definições das ferramentas ~8 800, ou seja ~40 % da janela antes de
 # qualquer conversa. Até BRIEF_WINDOW a lista das instruções leva só os nomes; até SLIM_WINDOW os grupos abaixo só entram
 # quando o pedido fala deles (ou já foram usados nesta conversa). O núcleo de ficheiros, código, comandos e tarefas vai sempre.
+# 0.7.100, pedido do user a 01/01/2027: «o modelo tem de ter a possibilidade de escrever na base de dados de falhas uma
+# determinada falha e respetiva correção a meu pedido... Assim evitamos cometer o mesmo erro no futuro».
+REPORT_TOOLS = {
+    "falha_registar": tool("falha_registar",
+        "Regista na base de dados de aprendizagem da rig uma FALHA e a respetiva CORREÇÃO, para nenhum trabalho futuro (teu ou de outro modelo) repetir o erro: "
+        "a ficha volta sozinha no início dos pedidos parecidos. Usa SÓ quando o utilizador pedir para registar, guardar ou anotar a falha ou a correção; "
+        "nunca por tua iniciativa. Escreve para quem não viu esta conversa e generaliza: sem nomes de pessoas ou empresas, caminhos de pastas, endereços nem chaves. "
+        "Depois diz ao utilizador o que ficou registado.",
+        {"tarefa": {"type": "string", "description": "O TIPO de trabalho ou de situação numa frase curta, com as tecnologias e as palavras que um pedido parecido usaria (é por elas que a ficha é encontrada)."},
+         "falha": {"type": "string", "description": "O que correu mal e porquê, em uma ou duas frases."},
+         "correcao": {"type": "string", "description": "O que se deve fazer em vez disso, em passos curtos e concretos."}},
+        ["tarefa", "falha", "correcao"]),
+}
 BRIEF_WINDOW = 80000
 SLIM_WINDOW = 40000
 _SLIM_GROUPS = [
