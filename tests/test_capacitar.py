@@ -189,23 +189,23 @@ class LoopTests(unittest.TestCase):
         self.assertEqual((info["caderno"]["notas"][0]["nome"], info["caderno"]["alteracoes_feitas"][0]["depois"]), ("tabela_niveis", "4E"), "a alteração fica registada sozinha")
         self.assertEqual(json.loads(results[3])["total_de_notas"], 1)
 
-    def test_a_plan_is_asked_for_at_the_third_changed_file_only_once_and_only_without_a_plan(self):
+    def test_a_second_file_without_a_plan_is_refused_twice_and_only_without_a_plan(self):   # 0.7.102: era um aviso ao terceiro ficheiro
         writes = [("escrever_ficheiro", dict(caminho="f%d.txt" % n, conteudo="x")) for n in range(1, 5)]
         seen = []
         row = run("cria quatro ficheiros", {}, scripted(writes, seen))
         results = texts(seen[-1]["messages"], "tool")
         self.assertEqual(row["erro"], "")
-        self.assertEqual(["já alteraste três ficheiros" in text for text in results], [False, False, True, False])
-        self.assertIn("tarefas_definir", results[2])
+        self.assertEqual(["Ação recusada pela app" in text for text in results], [False, True, True, False])
+        self.assertIn("tarefas_definir", results[1])
 
         seen = []
         plan = ("tarefas_definir", dict(tarefas=[dict(texto="criar ficheiros", estado="em_curso")]))
         run("cria quatro ficheiros", {}, scripted([plan, *writes], seen))
-        self.assertFalse(any("já alteraste três ficheiros" in text for text in texts(seen[-1]["messages"], "tool")), "com plano não há aviso")
+        self.assertFalse(any("Ação recusada" in text for text in texts(seen[-1]["messages"], "tool")), "com plano não há recusa")
 
         seen = []
         run("cria quatro ficheiros", {}, scripted(writes, seen), plan=False)
-        self.assertFalse(any("já alteraste três ficheiros" in text for text in texts(seen[-1]["messages"], "tool")), "desligado nas definições")
+        self.assertFalse(any("Ação recusada" in text for text in texts(seen[-1]["messages"], "tool")), "desligado nas definições")
 
     def test_a_lesson_is_suggested_after_failures_saved_by_the_model_and_remembered_next_time(self):
         seen, kept = [], {}

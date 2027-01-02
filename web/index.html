@@ -428,7 +428,7 @@
           </label>
           <label class="check">
             <input type="checkbox" id="ag-plan" checked />
-            <span>Planear: ao terceiro ficheiro alterado sem lista de tarefas, o modelo é avisado para escrever o plano antes de continuar</span>
+            <span>Planear primeiro: sem lista de tarefas, a app recusa alterar um segundo ficheiro no mesmo pedido, até o modelo escrever o plano (uma alteração a um só ficheiro passa sem plano)</span>
           </label>
           <label class="check">
             <input type="checkbox" id="ag-look" checked />
@@ -446,6 +446,10 @@
             <summary>Lições guardadas (<span id="ag-lessons-count">0</span>)</summary>
             <ul id="ag-lessons-list" class="lessons-list"></ul>
           </details>
+          <label class="check">
+            <input type="checkbox" id="ag-memory" checked />
+            <span>Memória do projeto: a app escreve em <code>memory/diario.md</code> o que foi feito em cada pedido, e o modelo guarda factos duradouros em notas na pasta <code>memory/</code> do projeto (nunca chaves)</span>
+          </label>
           <label class="check">
             <input type="checkbox" id="ag-share" checked />
             <span>Partilhar relatórios na rig: quando um trabalho custa a sair, o modelo escreve uma ficha curta do que resultou ou falhou e guarda-a na rig, para todos os que a usam; recebes as fichas parecidas com os teus pedidos. Não leva a conversa, os ficheiros nem o teu nome</span>

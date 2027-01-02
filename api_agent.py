@@ -27,6 +27,11 @@ from tool_catalog import AGENT_TOOLS, CODING_TOOLS, LOCAL_TOOLS, _AGENT_TOOLS
 from workspace_snapshot import active as snapshot_active
 
 
+def project_memory_on(ctx) -> bool:
+    """A memória do projeto (project_memory.py) só existe com um projeto aberto, o agente a escrever e fora dos subagentes."""
+    return bool(ctx and ctx.get('on') and ctx.get('_project') and ctx.get('project_memory', True) and not ctx.get('readonly') and not ctx.get('subagent'))
+
+
 class AgentApi:
     # ------------------------------------------------------------------ #
     # Ferramentas de AGENTE
@@ -47,7 +52,7 @@ class AgentApi:
         profile=cfg.get('preferences',{}).get('agent_profile','build')
         if not isinstance(profile,str) or profile not in PROFILES:profile='build'
         _,workspace=config.resolve_context(cfg)
-        return {"_project": project_path, "on": on, "scope": scope, "approval": ag["approval"], "confirm_dangerous": ag["confirm_dangerous"], "final_review": ag.get("final_review", True), "plan_first": ag.get("plan_first", True), "look_first": ag.get("look_first", True), "prove": ag.get("prove", True), "learn": ag.get("learn", True), "share_reports": ag.get("share_reports", True), "base": base,'profile':profile,'readonly':PROFILES[profile]['readonly'],'_guidance_root':str(workspace),'off_reason':'' if on else 'disabled' if not ag["enabled"] else 'no_project','voice':bool(getattr(self,'_voice_reply',False)),'personality':cfg.get('preferences',{}).get('personality','neutra')}
+        return {"_project": project_path, "on": on, "scope": scope, "approval": ag["approval"], "confirm_dangerous": ag["confirm_dangerous"], "final_review": ag.get("final_review", True), "plan_first": ag.get("plan_first", True), "project_memory": ag.get("project_memory", True), "look_first": ag.get("look_first", True), "prove": ag.get("prove", True), "learn": ag.get("learn", True), "share_reports": ag.get("share_reports", True), "base": base,'profile':profile,'readonly':PROFILES[profile]['readonly'],'_guidance_root':str(workspace),'off_reason':'' if on else 'disabled' if not ag["enabled"] else 'no_project','voice':bool(getattr(self,'_voice_reply',False)),'personality':cfg.get('preferences',{}).get('personality','neutra')}
 
     def _attach_project_context(self,ctx,meta,query,refresh=False):
         ctx['_continuity']=Continuity(meta).prompt()

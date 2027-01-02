@@ -43,14 +43,18 @@ import help_model
 import unbacked_claims
 import failure_log
 import work_proof
+import project_memory
+from api_agent import project_memory_on
 import knowledge
 import work_reports
 import browser_view
 
 INTERJECTION = ("[Mensagem do utilizador, escrita enquanto trabalhavas. Lê-a e tem-na em conta JÁ: se muda o que te foi pedido, muda de rumo; "
                 "se é uma informação ou correção, usa-a; se é uma pergunta, responde e continua o trabalho.]\n%s")
-PLAN_NUDGE = ('\n\n[AVISO DO SISTEMA: já alteraste três ficheiros neste pedido sem lista de tarefas. Antes da próxima alteração, escreve o plano com '
-              'tarefas_definir — o que já fizeste (concluida), o que estás a fazer (em_curso) e o que falta (pendente), incluindo como vais verificar — e segue-o.]')
+PLAN_GATE = ('Ação recusada pela app: este pedido já alterou um ficheiro e ia alterar outro sem plano. Chama primeiro tarefas_definir com a lista inteira — '
+             'o que já fizeste (concluida), o que estás a fazer (em_curso), o que falta (pendente) e como vais verificar — e depois repete esta alteração. Nada foi escrito.')
+GATE_TRIES = 2   # recusas por pedido; à terceira a app deixa passar e di-lo nos passos, para o pedido não encravar
+UNPROVED = '[Não conferido: o modelo alterou ficheiros e não declarou como se confere o trabalho; a app não correu nenhuma prova.]'
 WRITE_TOOLS = ('escrever_ficheiro', 'aplicar_patch', 'binario_alterar')   # contam para o aviso de planear; cortar/juntar sprites não
 # Ver antes de dar por feito (0.7.44): se o pedido mexeu em algo que se vê (página, jogo, janela) e o modelo ia acabar sem ter
 # olhado para o resultado depois da última alteração, é mandado correr e olhar. Uma vez por pedido.
@@ -214,6 +218,63 @@ class ChatApi:
         except Exception as exc:  # noqa: BLE001
             steps.append(dict(kind='tasks', title='tarefas_definir', body=str(exc), ok=False))
             return json.dumps({'error': str(exc)}, ensure_ascii=False)
+
+    def _plan_gate(self, tc, agent_ctx, tools, meta_dir, steps) -> str:
+        """Planear primeiro (0.7.102): sem lista de tarefas, o segundo ficheiro diferente do pedido não é alterado.
+
+        Devolve o texto da recusa, ou '' para deixar passar. Um só ficheiro passa sempre (uma correção de uma linha não precisa de
+        plano); o cérebro (progresso.md, memory/) não conta; uma lista por acabar de um pedido anterior conta como plano."""
+        if tc.get('name') not in WRITE_TOOLS or agent_ctx.get('_planned') or not agent_ctx.get('plan_first', True):
+            return ''
+        if agent_ctx.get('subagent') or agent_ctx.get('voice') or not any(t['function']['name'] == 'tarefas_definir' for t in tools or []):
+            return ''
+        args = tc.get('arguments') or {}
+        rows = args.get('alteracoes') if isinstance(args.get('alteracoes'), list) else []
+        names = [str(args.get('caminho') or '')] + [str(row.get('caminho') or '') for row in rows if isinstance(row, dict)]
+        base = Path(agent_ctx.get('base') or '.')
+        targets = set()
+        for name in filter(None, names):
+            path = Path(name) if Path(name).is_absolute() else base / name
+            try:   # o cérebro do projeto não conta: progresso.md e a pasta memory/ da raiz
+                inside = Path(os.path.abspath(str(path))).relative_to(os.path.abspath(str(agent_ctx.get('_project') or base))).parts
+            except ValueError:
+                inside = ()
+            if inside and (inside[0].lower() == project_memory.FOLDER or [part.lower() for part in inside] == ['progresso.md']):
+                continue
+            targets.add(os.path.normcase(os.path.abspath(str(path))))
+        seen = agent_ctx.setdefault('_gate_files', set())
+        if len(seen | targets) <= 1:
+            seen.update(targets)
+            return ''
+        try:
+            if any(t.get('state') in ('open', 'doing') for t in Continuity(meta_dir).load().get('tasks') or []):
+                agent_ctx['_planned'] = True
+                return ''
+        except (OSError, ValueError):
+            pass
+        if agent_ctx.get('_gate_refusals', 0) >= GATE_TRIES:
+            agent_ctx['_planned'] = True
+            steps.append(dict(kind='tool', title='plano não escrito', body='A app pediu o plano %d vezes e o modelo não o escreveu; a alteração seguiu sem plano.' % GATE_TRIES, ok=False))
+            return ''
+        agent_ctx['_gate_refusals'] = agent_ctx.get('_gate_refusals', 0) + 1
+        steps.append(dict(kind='tool', title='plano exigido', body='O modelo ia alterar um segundo ficheiro sem lista de tarefas; a app recusou a alteração até ele escrever o plano (%d/%d).' % (agent_ctx['_gate_refusals'], GATE_TRIES), ok=True))
+        return PLAN_GATE
+
+    def _write_diary(self, agent_ctx, meta_dir, user_text, turn_state, steps, answer) -> None:
+        """Diário do projeto (0.7.102): a app aponta o pedido em memory/diario.md quando o agente mexeu em alguma coisa."""
+        if not project_memory_on(agent_ctx):
+            return
+        acted = (agent_ctx.get('_edited_paths') or agent_ctx.get('_workspace_changed') or agent_ctx.get('_proof')
+                 or any(s.get('title') in ('executar_comando', 'processo_iniciar', 'tarefas_definir') for s in steps))
+        if not acted:
+            return
+        plan = None
+        if any(s.get('title') == 'tarefas_definir' and s.get('ok') for s in steps):
+            try:
+                plan = Continuity(meta_dir).load().get('tasks') or None
+            except (OSError, ValueError):
+                plan = None
+        project_memory.log(agent_ctx['_project'], user_text, turn_state, steps, agent_ctx.get('_edited_paths') or (), agent_ctx.get('_proof'), plan, answer)
 
     def _proof_tool(self, args, agent_ctx, steps):
         """Ferramenta ``prova_definir``: guarda o que a app vai conferir no fim do pedido (work_proof.py)."""
@@ -792,7 +853,7 @@ class ChatApi:
                         can_prove=agent_ctx.get('on') and not agent_ctx.get('readonly') and any(t['function']['name']==work_proof.TOOL for t in tools or [])
                         proof=agent_ctx.get('_proof')
                         if can_prove and not proof and agent_ctx.get('_workspace_changed') and not agent_ctx.get('_proof_asked_end') and not limits.reason() and (validation_report or {}).get('state')!='passed':
-                            agent_ctx['_proof_asked_end']=True
+                            agent_ctx['_proof_asked_end']=True;agent_ctx['_unproved']=True
                             model_messages.append(res.get('raw_message') or dict(role='assistant',content=res.get('content','')))
                             model_messages.append(dict(role='user',content=work_proof.ASK_END))
                             steps.append(dict(kind='tool',title='prova pedida',body='O modelo ia acabar sem dizer como se confere o trabalho; foi-lhe pedido que o declarasse.',ok=True))
@@ -879,21 +940,19 @@ class ChatApi:
                             # ferramenta suspensa por repetição (3.º aviso): não corre durante umas rondas, para obrigar a outro caminho
                             tool_content = limits.refusal(tc);suspended_call = True
                             steps.append(dict(kind='tool', title='ferramenta suspensa', body='«%s» está suspensa por repetição; a chamada não foi executada.' % tc.get('name'), ok=False))
+                        elif (plan_refusal := self._plan_gate(tc, agent_ctx, tools, meta_dir, steps)):
+                            tool_content = plan_refusal
                         else:
                             tool_content = self._handle_tool(cfg, tc, generated, steps, agent_ctx, meta_dir, output_dir)
                             tool_content, reread = ledger.observe(tc, tool_content)
                             if reread:steps.append(dict(kind='tool', title='releitura evitada', body='O modelo pediu outra vez um conteúdo que já tinha lido e não mudou; recebeu a conclusão anterior em vez do conteúdo.', ok=True))
-                        # Planear antes de agir (0.7.41): ao terceiro ficheiro alterado sem lista de tarefas, um aviso, uma só vez.
+                        # Planear antes de agir: desde a 0.7.102 é o _plan_gate que o exige (antes, um aviso ao terceiro ficheiro).
                         if tc.get('name')=='tarefas_definir':agent_ctx['_planned']=True
                         elif tc.get('name') in WRITE_TOOLS and not str(tool_content).startswith(('Erro','Ação recusada','Não consegui')):
                             agent_ctx['_writes']=agent_ctx.get('_writes',0)+1
                             written=str((tc.get('arguments') or {}).get('caminho') or '')
                             if written and _visual_file(Path(written) if Path(written).is_absolute() else Path(agent_ctx.get('base') or '.')/written):
                                 agent_ctx['_visual_change']=Path(written).name;agent_ctx['_looked']=False
-                            if (agent_ctx['_writes']==3 and not agent_ctx.get('_planned') and agent_ctx.get('plan_first',True) and not agent_ctx.get('subagent')
-                                    and not agent_ctx.get('voice') and any(t['function']['name']=='tarefas_definir' for t in tools or [])):
-                                agent_ctx['_planned']=True;tool_content=str(tool_content)+PLAN_NUDGE
-                                steps.append(dict(kind='tool', title='plano pedido', body='O modelo já alterou três ficheiros sem lista de tarefas; foi avisado para escrever o plano antes de continuar.', ok=True))
                         if (tc.get('name') in WRITE_TOOLS and not agent_ctx.get('_proof') and not agent_ctx.get('_proof_asked') and agent_ctx.get('_workspace_changed')
                                 and any(t['function']['name']==work_proof.TOOL for t in tools or [])):
                             agent_ctx['_proof_asked']=True;tool_content=str(tool_content)+work_proof.ASK
@@ -1006,6 +1065,8 @@ class ChatApi:
             if proof:   # quem diz o que passou é a app
                 stale=not proof['results'] or proof['seen']!=project_validation.code_fingerprint(agent_ctx.get('_guidance_root') or agent_ctx['base'])
                 assistant_text+='\n\n'+('[As provas declaradas não foram corridas depois da última alteração.]' if stale else work_proof.report(proof))
+            if not proof and agent_ctx.get('_unproved') and not cancelled:   # 0.7.102: pedida a prova e não veio — diz-se, em vez de passar por conferido
+                assistant_text+='\n\n'+UNPROVED
             if not assistant_text and (generated or steps):
                 assistant_text = f"Pronto — {len(generated)} ficheiro(s) e {len(steps)} ação(ões)."
             elif not assistant_text:
@@ -1035,6 +1096,7 @@ class ChatApi:
             conv.append(assistant)
             _save_conversation(conv, meta_dir)
             journal.progress(assistant_text,steps,usage_totals);journal.finish(turn_state)
+            self._write_diary(agent_ctx, meta_dir, user_text, turn_state, steps, assistant_text)
             self._touch_conversation(cfg, user_text)
             before = work_reports.previous_work(conv[:-1])
             to_rig = shared if agent_ctx.get('share_reports', True) and self._is_rig(cfg, provider) else None
@@ -1338,6 +1400,14 @@ class ChatApi:
                 return json.dumps(result,ensure_ascii=False)
             except ValueError as exc:
                 steps.append(dict(kind='memory',title='falha_registar',body=str(exc),ok=False));return 'Erro em falha_registar: %s' % exc
+        if name==project_memory.TOOL:
+            args=tc.get('arguments') or {}
+            if not project_memory_on(agent_ctx):return 'Erro em nota_guardar: só existe com um projeto aberto e o agente a escrever.'
+            try:
+                result=project_memory.save(agent_ctx['_project'],args.get('nome'),args.get('descricao'),args.get('texto'))
+                steps.append(dict(kind='memory',title='nota apagada' if 'apagada' in result else 'nota guardada',body=('%s — %s' % (result['nota'],str(args.get('descricao') or '')))[:400],ok=True));return json.dumps(result,ensure_ascii=False)
+            except (ValueError,OSError) as exc:
+                steps.append(dict(kind='memory',title='nota_guardar',body=str(exc),ok=False));return 'Erro em nota_guardar: %s' % exc
         if name=='licao_guardar':
             import lessons
             try:

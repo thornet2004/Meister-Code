@@ -15,6 +15,7 @@ function syncAgentControls() {
   el.agProve.checked = ag.prove !== false;
   el.agLearn.checked = ag.learn !== false;
   el.agShare.checked = ag.share_reports !== false;
+  el.agMemory.checked = ag.project_memory !== false;
   const risky = ag.enabled && (ag.scope === "computer" || ag.approval === "auto");
   el.agWarn.classList.toggle("hidden", !risky);
   // Chip "🤖 Agente" na barra de modelos
@@ -39,6 +40,7 @@ async function onAgentChange() {
     prove: el.agProve.checked,
     learn: el.agLearn.checked,
     share_reports: el.agShare.checked,
+    project_memory: el.agMemory.checked,
   });
   if (!res.ok) return showError(res.error);
   applyState(res);

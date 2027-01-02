@@ -16,7 +16,7 @@ DEFAULTS=dict(seconds=0,tokens=0,tool_calls=0,cost=0,input_per_million=0,output_
 #   1.º aviso: texto no resultado; 2.º: a app pede um ponto de situação por escrito; 3.º em diante: a ferramenta fica suspensa
 #   durante SUSPEND_ROUNDS rondas. Ao fim de CALM chamadas sem repetir, volta-se ao princípio.
 POLLING=('processo_resultado','agente_resultado','lsp_diagnosticos','processos_listar','agentes_tarefas')
-NEVER_SUSPENDED=POLLING+('tarefas_definir','prova_definir','licao_guardar','falha_registar','pedir_ajuda','memoria_guardar')
+NEVER_SUSPENDED=POLLING+('tarefas_definir','prova_definir','licao_guardar','falha_registar','pedir_ajuda','memoria_guardar','nota_guardar')
 SUSPEND_ROUNDS=3
 CALM=25
 FAILED=('Erro','Ação recusada','Não consegui','Não executada','Ferramenta desconhecida')
